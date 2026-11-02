@@ -194,6 +194,8 @@ export async function countInboxByPriority(filter: InboxFilter): Promise<Record<
 
 export interface InboxCounts {
   pending: number;
+  /** Correos entrantes que nadie ha abierto. */
+  unread: number;
   pendingHigh: number;
   undelivered: number;
 }
@@ -204,10 +206,11 @@ export async function getInboxCounts(): Promise<InboxCounts> {
     .select({
       pending: sql<number>`count(*) filter (where ${emailMessages.direction} = 'IN' and ${emailMessages.handledAt} is null)`,
       pendingHigh: sql<number>`count(*) filter (where ${emailMessages.direction} = 'IN' and ${emailMessages.handledAt} is null and ${emailMessages.priority} = 'HIGH')`,
+      unread: sql<number>`count(*) filter (where ${emailMessages.direction} = 'IN' and ${emailMessages.readAt} is null)`,
       undelivered: sql<number>`count(*) filter (where ${emailMessages.direction} = 'OUT' and ${emailMessages.status} in ('BOUNCED', 'COMPLAINED', 'FAILED'))`,
     })
     .from(emailMessages);
-  return { pending: Number(row?.pending ?? 0), pendingHigh: Number(row?.pendingHigh ?? 0), undelivered: Number(row?.undelivered ?? 0) };
+  return { pending: Number(row?.pending ?? 0), unread: Number(row?.unread ?? 0), pendingHigh: Number(row?.pendingHigh ?? 0), undelivered: Number(row?.undelivered ?? 0) };
 }
 
 export async function getMessage(id: string): Promise<EmailMessageRow | null> {

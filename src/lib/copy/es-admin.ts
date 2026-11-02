@@ -182,6 +182,7 @@ export const ADMIN = {
   nav: {
     mesa: "Mesa de control",
     inbox: "Bandeja",
+    unread: (n: number) => (n === 1 ? "1 correo nuevo sin abrir" : `${n} correos nuevos sin abrir`),
     cases: "Casos",
     metrics: "Métricas",
     lookups: "Consultas",
