@@ -24,7 +24,7 @@ const { getDb } = await import("@/db/client");
 const { auditEvents, emailMessages, recallCases } = await import("@/db/schema");
 const { triageByRules, triageMessage } = await import("@/lib/recall/triage");
 const { sendFromInbox, stripQuotedReply } = await import("@/lib/recall/inbox");
-const { caseSignal, countInboxByPriority, getControlBoard, getMailStats, listInbox, markCaseCalled, EMPTY_MAIL_STATS } = await import("@/lib/recall/mailbox");
+const { caseSignal, countInboxByPriority, getControlBoard, getInboxCounts, getMailStats, listInbox, markCaseCalled, EMPTY_MAIL_STATS } = await import("@/lib/recall/mailbox");
 const { sendBroadcastTest } = await import("@/lib/recall/follow-up");
 
 function signed(body: unknown, opts: { badSignature?: boolean } = {}) {
@@ -203,6 +203,19 @@ describe("Mesa de control: bandeja, prioridad y semáforo", () => {
     const counts = await countInboxByPriority("in");
     expect(counts.HIGH).toBe(high.length);
     expect(counts.HIGH + counts.MEDIUM + counts.LOW).toBe((await listInbox("in")).length);
+  });
+
+  it("cuenta los correos entrantes que nadie ha abierto; abrir uno lo descuenta", async () => {
+    const db = await getDb();
+    const unopened = (await listInbox("in")).filter((m) => m.readAt === null);
+    expect(unopened.length).toBeGreaterThan(0);
+    expect((await getInboxCounts()).unread).toBe(unopened.length);
+    await db.update(emailMessages).set({ readAt: new Date() }).where(eq(emailMessages.id, unopened[0]!.id));
+    try {
+      expect((await getInboxCounts()).unread).toBe(unopened.length - 1);
+    } finally {
+      await db.update(emailMessages).set({ readAt: null }).where(eq(emailMessages.id, unopened[0]!.id));
+    }
   });
 
   it("las pruebas de comunicados a Postventa no entran a la bandeja", async () => {
