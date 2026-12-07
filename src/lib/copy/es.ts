@@ -779,7 +779,7 @@ export const CASE_PORTAL_EMAIL = {
     returnTitle: "Devolución del cuadro dañado",
     returnBody:
       "Una vez realizado el cambio de cuadro, debes devolver el cuadro dañado a Cross Mountain para su destrucción. Paga el envío y guarda el comprobante: puedes rendirlo como gasto de envío.",
-    returnAddressLabel: "Dirección e instrucciones de devolución",
+    returnAddressLabel: "Dirección de devolución",
     portalIntro:
       "En tu enlace personal puedes registrar la devolución del cuadro dañado (transportista, número de seguimiento y foto o PDF del comprobante de envío) y rendir los gastos asociados al cambio de cuadro:",
   },

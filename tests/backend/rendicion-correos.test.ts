@@ -130,6 +130,10 @@ describe("correos de despacho, devolución y rendición", () => {
     expect(m.html).toContain("Cross Mountain — Volcán Láscar 801, Bodega 2A, Pudahuel, Región Metropolitana");
     expect(m.text).not.toContain("[POR DEFINIR: dirección de devolución]");
     expect(m.html).not.toContain("[POR DEFINIR: dirección de devolución]");
+    expect(m.text).toContain("Dirección de devolución:\nCross Mountain");
+    expect(m.html).toContain(">Dirección de devolución</p>");
+    expect(m.text).not.toContain("Dirección e instrucciones de devolución");
+    expect(m.html).not.toContain("Dirección e instrucciones de devolución");
   });
 
   it("devolución registrada, recibida y reenvío del enlace", () => {
