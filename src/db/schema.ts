@@ -5,8 +5,11 @@
  * Nombres técnicos en inglés por convención de código; todo texto visible
  * al usuario final vive en `src/lib/copy/es.ts`.
  */
+import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
+  date,
   index,
   integer,
   jsonb,
@@ -96,6 +99,31 @@ export const fileKindEnum = pgEnum("file_kind", FILE_KINDS);
 export const LOOKUP_RESULTS = ["AFFECTED", "REINFORCED", "NOT_IDENTIFIED", "INVALID", "PENDING_DATABASE", "RATE_LIMITED"] as const;
 export type LookupResult = (typeof LOOKUP_RESULTS)[number];
 export const lookupResultEnum = pgEnum("lookup_result", LOOKUP_RESULTS);
+
+/** Transportistas de despacho (cuadro nuevo) y devolución (cuadro dañado). OTHER exige el nombre en texto. */
+export const SHIPPING_CARRIERS = ["STARKEN", "CHILEXPRESS", "BLUE_EXPRESS", "FEDEX", "CORREOS_CHILE", "OTHER"] as const;
+export type ShippingCarrier = (typeof SHIPPING_CARRIERS)[number];
+export const shippingCarrierEnum = pgEnum("shipping_carrier", SHIPPING_CARRIERS);
+
+/** Sentido de un envío: OUTBOUND (cuadro nuevo al cliente) o RETURN (cuadro dañado de vuelta). */
+export const SHIPMENT_DIRECTIONS = ["OUTBOUND", "RETURN"] as const;
+export type ShipmentDirection = (typeof SHIPMENT_DIRECTIONS)[number];
+export const shipmentDirectionEnum = pgEnum("shipment_direction", SHIPMENT_DIRECTIONS);
+
+/** Categorías de gasto rendible por el cliente (cada una con su tope por caso). */
+export const EXPENSE_CATEGORIES = ["FRAME_LABOR", "SHIPPING", "FRAME_PROTECTOR", "OTHER"] as const;
+export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+export const expenseCategoryEnum = pgEnum("expense_category", EXPENSE_CATEGORIES);
+
+/** Estados de una rendición de gastos (una por caso). */
+export const EXPENSE_CLAIM_STATUSES = ["DRAFT", "SUBMITTED", "APPROVED", "PARTIALLY_APPROVED", "REJECTED", "PAID"] as const;
+export type ExpenseClaimStatus = (typeof EXPENSE_CLAIM_STATUSES)[number];
+export const expenseClaimStatusEnum = pgEnum("expense_claim_status", EXPENSE_CLAIM_STATUSES);
+
+/** Estado de revisión de cada ítem de gasto. */
+export const EXPENSE_ITEM_STATUSES = ["PENDING", "APPROVED", "REJECTED"] as const;
+export type ExpenseItemStatus = (typeof EXPENSE_ITEM_STATUSES)[number];
+export const expenseItemStatusEnum = pgEnum("expense_item_status", EXPENSE_ITEM_STATUSES);
 
 // ── Tablas ─────────────────────────────────────────────────────────────
 
@@ -192,6 +220,8 @@ export const recallCases = pgTable(
     /** Última llamada de Postventa al cliente (marcada desde la mesa de control). */
     lastCallAt: timestamp("last_call_at", { withTimezone: true }),
     closedAt: timestamp("closed_at", { withTimezone: true }),
+    /** El admin habilita la rendición del protector de cuadro para este caso (por defecto no se puede rendir). */
+    frameProtectorEnabled: boolean("frame_protector_enabled").notNull().default(false),
   },
   (t) => [
     uniqueIndex("recall_cases_case_id_idx").on(t.caseId),
@@ -234,6 +264,127 @@ export const caseNotes = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("case_notes_case_id_idx").on(t.caseId)],
+);
+
+/**
+ * Envíos del caso: despacho del cuadro nuevo (OUTBOUND, lo registra el admin) y devolución
+ * del cuadro dañado (RETURN, lo registra el cliente). Un registro por caso y sentido.
+ */
+export const caseShipments = pgTable(
+  "case_shipments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    caseId: uuid("case_id")
+      .notNull()
+      .references(() => recallCases.id, { onDelete: "cascade" }),
+    direction: shipmentDirectionEnum("direction").notNull(),
+    carrier: shippingCarrierEnum("carrier").notNull(),
+    /** Nombre del transportista cuando carrier = OTHER. */
+    carrierOther: text("carrier_other"),
+    trackingNumber: text("tracking_number").notNull(),
+    shippedAt: date("shipped_at").notNull(), // YYYY-MM-DD
+    /** Costo en CLP: pagado por Cross Mountain (OUTBOUND) o declarado por el cliente (RETURN). */
+    costClp: integer("cost_clp"),
+    // Comprobante de envío (clave de almacenamiento, nunca URL pública)
+    receiptStorageKey: text("receipt_storage_key"),
+    receiptOriginalName: text("receipt_original_name"),
+    receiptMimeType: text("receipt_mime_type"),
+    receiptSizeBytes: integer("receipt_size_bytes"),
+    /** "admin" | "customer". */
+    registeredBy: text("registered_by").notNull(),
+    /** Recepción del cuadro dañado en Cross Mountain (solo RETURN). */
+    receivedAt: timestamp("received_at", { withTimezone: true }),
+    receivedBy: text("received_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("case_shipments_case_id_direction_idx").on(t.caseId, t.direction),
+    check("case_shipments_cost_clp_check", sql`${t.costClp} IS NULL OR ${t.costClp} >= 0`),
+    check("case_shipments_carrier_other_check", sql`${t.carrier} <> 'OTHER' OR ${t.carrierOther} IS NOT NULL`),
+  ],
+);
+
+/** Enlace personal del cliente al portal de su caso (uno vigente por caso; solo se guarda el hash del token). */
+export const casePortalAccess = pgTable("case_portal_access", {
+  caseId: uuid("case_id")
+    .primaryKey()
+    .references(() => recallCases.id, { onDelete: "cascade" }),
+  /** sha256 hex del token del enlace. */
+  tokenHash: text("token_hash").notNull().unique("case_portal_access_token_hash_unique"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  sentAt: timestamp("sent_at", { withTimezone: true }).notNull(),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  createdBy: text("created_by").notNull(),
+});
+
+/** Rendición de gastos del cliente (una por caso), con los datos bancarios para el pago. */
+export const expenseClaims = pgTable("expense_claims", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  caseId: uuid("case_id")
+    .notNull()
+    .unique("expense_claims_case_id_unique")
+    .references(() => recallCases.id, { onDelete: "cascade" }),
+  status: expenseClaimStatusEnum("status").notNull().default("DRAFT"),
+  // Datos de pago (transferencia)
+  payeeName: text("payee_name"),
+  payeeRut: text("payee_rut"),
+  bankName: text("bank_name"),
+  bankAccountType: text("bank_account_type"),
+  bankAccountNumber: text("bank_account_number"),
+  /** El titular de la cuenta no es el cliente del caso: se marca para revisión. */
+  payeeDiffers: boolean("payee_differs").notNull().default(false),
+  customerComment: text("customer_comment"),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  reviewedBy: text("reviewed_by"),
+  reviewNote: text("review_note"),
+  paidAt: timestamp("paid_at", { withTimezone: true }),
+  paidBy: text("paid_by"),
+  paymentReference: text("payment_reference"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Ítems de gasto de una rendición, cada uno con su comprobante (boleta/factura a nombre del cliente). */
+export const expenseItems = pgTable(
+  "expense_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    claimId: uuid("claim_id")
+      .notNull()
+      .references(() => expenseClaims.id, { onDelete: "cascade" }),
+    category: expenseCategoryEnum("category").notNull(),
+    amountClp: integer("amount_clp").notNull(),
+    description: text("description").notNull(),
+    providerName: text("provider_name").notNull(),
+    documentDate: date("document_date").notNull(), // YYYY-MM-DD
+    /** Solo SHIPPING: transportista del envío rendido. */
+    carrier: shippingCarrierEnum("carrier"),
+    carrierOther: text("carrier_other"),
+    // Comprobante (clave de almacenamiento, nunca URL pública)
+    receiptStorageKey: text("receipt_storage_key").notNull(),
+    receiptOriginalName: text("receipt_original_name").notNull(),
+    receiptMimeType: text("receipt_mime_type").notNull(),
+    receiptSizeBytes: integer("receipt_size_bytes").notNull(),
+    /** Declaración del cliente: el comprobante está a su nombre (debe ser true para crear). */
+    receiptInCustomerName: boolean("receipt_in_customer_name").notNull(),
+    /** Ítem SHIPPING creado desde la devolución del cuadro dañado. */
+    shipmentId: uuid("shipment_id").references(() => caseShipments.id, { onDelete: "set null" }),
+    status: expenseItemStatusEnum("status").notNull().default("PENDING"),
+    approvedAmountClp: integer("approved_amount_clp"),
+    reviewNote: text("review_note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("expense_items_claim_id_idx").on(t.claimId),
+    check("expense_items_amount_clp_check", sql`${t.amountClp} > 0 AND ${t.amountClp} <= 5000000`),
+    check(
+      "expense_items_approved_amount_clp_check",
+      sql`${t.approvedAmountClp} IS NULL OR (${t.approvedAmountClp} >= 0 AND ${t.approvedAmountClp} <= ${t.amountClp})`,
+    ),
+  ],
 );
 
 /** Bitácora de auditoría (cambios de estado, notificaciones, importaciones, accesos admin). */
@@ -386,6 +537,8 @@ export const settings = pgTable("settings", {
 export const SETTING_KEYS = {
   /** "PENDING" (modo interino, sin base de Polygon) | "COMPLETE" (base oficial cargada y validada). */
   SERIAL_DATABASE_STATUS: "serial_database_status",
+  /** JSON Record<ExpenseCategory, number | null>: tope por caso y categoría (null = por definir, no rendible). */
+  EXPENSE_LIMITS: "expense_limits",
 } as const;
 export const SERIAL_DATABASE_STATUSES = ["PENDING", "COMPLETE"] as const;
 export type SerialDatabaseStatus = (typeof SERIAL_DATABASE_STATUSES)[number];
@@ -402,3 +555,10 @@ export type AuditEvent = typeof auditEvents.$inferSelect;
 export type SerialLookup = typeof serialLookups.$inferSelect;
 export type SerialImport = typeof serialImports.$inferSelect;
 export type EmailMessageRow = typeof emailMessages.$inferSelect;
+export type CaseShipment = typeof caseShipments.$inferSelect;
+export type NewCaseShipment = typeof caseShipments.$inferInsert;
+export type CasePortalAccess = typeof casePortalAccess.$inferSelect;
+export type ExpenseClaim = typeof expenseClaims.$inferSelect;
+export type NewExpenseClaim = typeof expenseClaims.$inferInsert;
+export type ExpenseItem = typeof expenseItems.$inferSelect;
+export type NewExpenseItem = typeof expenseItems.$inferInsert;

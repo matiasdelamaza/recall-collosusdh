@@ -1,3 +1,4 @@
+import { ADMIN } from "@/lib/copy/es-admin";
 import { STATUS_LABELS } from "@/lib/copy/es";
 import { formatRut } from "@/lib/rut";
 import type { CaseStatus, Priority, RequestType, SerialVerificationStatus, TriState, BikeModel, BikeSize, FileKind } from "@/db/schema";
@@ -90,6 +91,7 @@ export const AUDIT_TYPE_LABELS: Record<string, string> = {
   AI_KNOWLEDGE_CHANGED: "Entrenamiento de la IA modificado",
   AI_DRAFT_GENERATED: "Propuesta de respuesta con IA",
   EMAIL_LOG_REBUILT: "Correos anteriores agregados a la bitácora",
+  ...ADMIN.expenses.auditTypes,
 };
 
 export function labelAuditType(t: string): string {

@@ -125,6 +125,18 @@ En el proyecto Supabase actual el build corre con `SKIP_DB_MIGRATIONS=true`: las
 | `docs/supabase/0001_rate_limit_hits.sql` | Tabla `rate_limit_hits` |
 | `docs/supabase/0002_serie_reforzada.sql` | Valor `REINFORCED` en los enums de verificación |
 | `docs/supabase/0007_ia.sql` | Tablas `ai_knowledge` y `ai_summaries`, columna `email_messages.ai_excluded_at` (IA en la Bandeja). Sin ella se rompen la bandeja y el webhook de correos entrantes |
+| `docs/supabase/0008_rendicion_despacho.sql` | Despacho y devolución del cuadro (`case_shipments`), enlace personal del cliente (`case_portal_access`), rendición de gastos (`expense_claims`, `expense_items`), 5 enums nuevos y la columna `recall_cases.frame_protector_enabled`. **Obligatoria antes de desplegar**: el código nombra la columna nueva en cada consulta de `recall_cases`, así que sin ella se rompen el registro y el panel |
+
+### Migración 0008 (rendición de gastos y despacho) — aplicar ANTES de desplegar
+
+1. En Supabase → SQL Editor, pegar y ejecutar `docs/supabase/0008_rendicion_despacho.sql` completo (corre en una transacción; es solo aditivo y no toca datos existentes).
+2. Verificar (las consultas también están en la cabecera del archivo):
+   - `select count(*) from information_schema.tables where table_schema = 'public' and table_name in ('case_shipments', 'case_portal_access', 'expense_claims', 'expense_items');` → `4`.
+   - `select column_default, is_nullable from information_schema.columns where table_name = 'recall_cases' and column_name = 'frame_protector_enabled';` → `false` / `NO`.
+   - `select count(*) from pg_policies where policyname = 'recall_app_all' and tablename in ('case_shipments', 'case_portal_access', 'expense_claims', 'expense_items');` → `4`.
+   - `select hash from drizzle.__drizzle_migrations order by created_at desc limit 1;` → el sha256 de `drizzle/0008_rendicion_despacho.sql` (`sha256sum drizzle/0008_rendicion_despacho.sql`).
+3. Recién entonces desplegar el código. Después: `/api/health` responde `ok`, `/admin` abre la lista de casos y `/admin/rendiciones` carga sin errores.
+4. Los comprobantes (boletas, facturas, comprobantes de envío) se guardan en el mismo almacenamiento privado que las fotos (`cases/{uuid}/receipt-…`, `cases/{uuid}/shipment-…`); no requiere configuración nueva.
 
 ## 6. Importar la base oficial de series de Polygon
 

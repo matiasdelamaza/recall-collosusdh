@@ -1,9 +1,9 @@
-/**
- * Plantillas de correo (funciones puras, sin acceso a BD).
- * TODO EL TEXTO EN ESPAÑOL. Los datos del usuario se escapan en HTML.
- */
-import type { RecallCase } from "@/db/schema";
-import { BRAND, CONTACT, EMAIL, FOLLOW_UP, HERO, MODELS, OUTREACH, RESULT_AFFECTED, RESULT_NOT_IDENTIFIED, RESULT_REINFORCED, STATUS_LABELS } from "@/lib/copy/es";
+/** Plantillas de correo (funciones puras, sin acceso a BD).
+ *  TODO EL TEXTO EN ESPAÑOL. Los datos del usuario se escapan en HTML. */
+import type { CaseShipment, ExpenseCategory, RecallCase } from "@/db/schema";
+import { BRAND, CASE_PORTAL_EMAIL, CONTACT, EMAIL, EXPENSE_CATEGORY_LABELS, EXPENSE_CLAIM_STATUS_LABELS, EXPENSE_ITEM_STATUS_LABELS, FOLLOW_UP, HERO, MODELS, OUTREACH, RESULT_AFFECTED, RESULT_NOT_IDENTIFIED, RESULT_REINFORCED, RETURN_ADDRESS, STATUS_LABELS } from "@/lib/copy/es";
+import { formatClp } from "@/lib/format-clp";
+import { bankAccountTypeLabel, carrierDisplayName, type ExpenseLimits, type PublicPortalView } from "@/lib/recall/expenses-shared";
 
 export interface RenderedEmail {
   subject: string;
@@ -568,7 +568,10 @@ export function reminderCustomerEmail(ctx: EmailContext, ref: string): RenderedE
 }
 
 export type FollowUpKind = "STAGE" | "WEEKLY" | "BROADCAST";
-export type FollowUpCaseData = Pick<RecallCase, "caseId" | "customerName" | "serialNumber" | "caseStatus">;
+export type FollowUpCaseData = Pick<RecallCase, "caseId" | "customerName" | "serialNumber" | "caseStatus"> & {
+  /** Despacho del cuadro nuevo, si ya se registró: agrega transportista y seguimiento al correo. */
+  outbound?: Pick<CaseShipment, "carrier" | "carrierOther" | "trackingNumber"> | null;
+};
 
 /** Etapas del caso con marcas: hechas (✓), actual (→) y pendientes (·). */
 function stagesText(status: string): { current: string | null; text: string } {
@@ -597,6 +600,7 @@ export function customerFollowUpEmail(c: FollowUpCaseData, kind: FollowUpKind, c
     [EMAIL.caseIdLabel, c.caseId],
     [EMAIL.serialLabel, c.serialNumber],
     [FOLLOW_UP.currentStageLabel, stageLabel],
+    ...(c.outbound ? shipmentRows(c.outbound, CASE_PORTAL_EMAIL.followUpCarrierLabel, CASE_PORTAL_EMAIL.followUpTrackingLabel) : []),
   ];
   const text = [
     EMAIL.greeting(c.customerName), "", body, "", ...(replaced ? [] : [EMAIL.stopRiding, ""]),
@@ -746,4 +750,292 @@ export function internalUrgentMessageEmail(d: UrgentMessageEmailData, ctx: Email
     { type: "button", label: "Abrir en la bandeja", href: link },
   ], { siteUrl: ctx.siteUrl, tone: "alert" });
   return { subject, text, html };
+}
+
+// ── Despacho, devolución y rendición de gastos ────────────────────────
+
+/** Datos del caso que usan los correos del portal (nunca se muestran correo ni teléfono al cliente). */
+export type PortalCaseEmailData = Pick<RecallCase, "caseId" | "customerName" | "serialNumber">;
+/** Para el aviso interno se agregan los datos de contacto del cliente. */
+export type InternalPortalCaseEmailData = PortalCaseEmailData & Pick<RecallCase, "phone" | "email">;
+export type ShipmentEmailData = Pick<CaseShipment, "carrier" | "carrierOther" | "trackingNumber" | "shippedAt" | "costClp">;
+
+/** "2026-12-07" → "07-12-2026". */
+function isoDateToChile(value: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : value;
+}
+
+function longDate(d: Date): string {
+  return d.toLocaleDateString("es-CL", { timeZone: "America/Santiago", day: "numeric", month: "long", year: "numeric" });
+}
+
+function shipmentRows(s: Pick<CaseShipment, "carrier" | "carrierOther" | "trackingNumber">, carrierLabel: string = CASE_PORTAL_EMAIL.carrierLabel, trackingLabel: string = CASE_PORTAL_EMAIL.trackingLabel): [string, string][] {
+  return [
+    [carrierLabel, carrierDisplayName(s.carrier, s.carrierOther)],
+    [trackingLabel, s.trackingNumber],
+  ];
+}
+
+function caseRows(c: PortalCaseEmailData): [string, string][] {
+  return [
+    [EMAIL.caseIdLabel, c.caseId],
+    [EMAIL.serialLabel, c.serialNumber],
+  ];
+}
+
+function adminCaseLink(ctx: EmailContext, caseId: string): string {
+  return `${ctx.siteUrl.replace(/\/$/, "")}/admin/casos/${encodeURIComponent(caseId)}`;
+}
+
+/** Bloque de texto de un correo al cliente: se arma una vez y se rinde en texto plano y HTML. */
+type Part =
+  | { kind: "p" | "alert" | "ok" | "caution" | "small"; text: string }
+  | { kind: "kv"; rows: [string, string][] }
+  | { kind: "box"; title: string; text: string }
+  | { kind: "button"; label: string; href: string };
+
+function partToText(p: Part): string {
+  switch (p.kind) {
+    case "kv":
+      return p.rows.map(([k, v]) => `${k}: ${v}`).join("\n");
+    case "box":
+      return `${p.title}:\n${p.text}`;
+    case "button":
+      return `${p.label}: ${p.href}`;
+    default:
+      return p.text;
+  }
+}
+
+function partToBlock(p: Part): HtmlBlock {
+  switch (p.kind) {
+    case "kv":
+      return { type: "kv", rows: p.rows };
+    case "box":
+      return { type: "box", title: p.title, text: p.text };
+    case "button":
+      return { type: "button", label: p.label, href: p.href };
+    default:
+      return { type: p.kind, text: p.text };
+  }
+}
+
+/** Correo al cliente con saludo, contacto, enlace al sitio y firma. */
+function customerEmail(subject: string, heading: string, c: PortalCaseEmailData, parts: Part[], ctx: EmailContext, tone: Tone = "neutral"): RenderedEmail {
+  const contact = contactLines(ctx);
+  const text = [EMAIL.greeting(c.customerName), "", ...parts.flatMap((p) => [partToText(p), ""]), ...contact, "", siteLine(ctx), "", EMAIL.signature, "", EMAIL.footer].join("\n");
+  const html = wrapHtml(subject, [
+    { type: "heading", text: heading },
+    { type: "p", text: EMAIL.greeting(c.customerName) },
+    ...parts.map(partToBlock),
+    { type: "contact", lines: contact.filter((l) => l !== CONTACT.team && l !== CONTACT.company) },
+    { type: "small", text: siteLine(ctx) },
+    { type: "signature", text: EMAIL.signature },
+  ], { siteUrl: ctx.siteUrl, tone });
+  return { subject, text, html };
+}
+
+/** Aviso interno a Postventa (sin saludo ni firma), con botón al caso en el panel. */
+function internalEmail(subject: string, heading: string, parts: Part[], ctx: EmailContext, caseId: string, tone: Tone = "neutral"): RenderedEmail {
+  const link = adminCaseLink(ctx, caseId);
+  const text = [...parts.flatMap((p) => [partToText(p), ""]), `${CASE_PORTAL_EMAIL.internalCaseButton}: ${link}`, "", EMAIL.footer].join("\n");
+  const html = wrapHtml(subject, [
+    { type: "heading", text: heading },
+    ...parts.map(partToBlock),
+    { type: "button", label: CASE_PORTAL_EMAIL.internalCaseButton, href: link },
+  ], { siteUrl: ctx.siteUrl, tone });
+  return { subject, text, html };
+}
+
+/** Topes por caso visibles para el cliente (el protector solo si está habilitado en su caso). */
+function limitsParts(limits: ExpenseLimits, frameProtectorEnabled: boolean): Part[] {
+  const cats = (Object.keys(EXPENSE_CATEGORY_LABELS) as ExpenseCategory[]).filter((cat) => cat !== "FRAME_PROTECTOR" || frameProtectorEnabled);
+  const rows: [string, string][] = cats.map((cat) => [EXPENSE_CATEGORY_LABELS[cat], limits[cat] === null ? CASE_PORTAL_EMAIL.limitsToDefine : formatClp(limits[cat])]);
+  const anyUndefined = cats.some((cat) => limits[cat] === null);
+  return [
+    { kind: "box", title: CASE_PORTAL_EMAIL.limitsTitle, text: rows.map(([k, v]) => `${k}: ${v}`).join("\n") },
+    ...(anyUndefined ? [{ kind: "small" as const, text: CASE_PORTAL_EMAIL.limitsNote }] : []),
+  ];
+}
+
+function portalParts(portal: { url: string; expiresAt: Date }): Part[] {
+  return [
+    { kind: "button", label: CASE_PORTAL_EMAIL.portalButton, href: portal.url },
+    { kind: "small", text: CASE_PORTAL_EMAIL.portalExpires(longDate(portal.expiresAt)) },
+  ];
+}
+
+/** Despacho del cuadro nuevo: datos del envío, devolución del cuadro dañado, enlace personal y topes. */
+export function customerShipmentDispatchedEmail(
+  c: PortalCaseEmailData & Pick<RecallCase, "frameProtectorEnabled">,
+  shipment: Pick<CaseShipment, "carrier" | "carrierOther" | "trackingNumber" | "shippedAt">,
+  portal: { url: string; expiresAt: Date },
+  limits: ExpenseLimits,
+  ctx: EmailContext,
+): RenderedEmail {
+  const t = CASE_PORTAL_EMAIL.dispatched;
+  return customerEmail(t.subject(c.caseId), t.heading, c, [
+    { kind: "p", text: t.body },
+    { kind: "kv", rows: [...caseRows(c), ...shipmentRows(shipment), [CASE_PORTAL_EMAIL.shippedAtLabel, isoDateToChile(shipment.shippedAt)]] },
+    { kind: "caution", text: `${t.returnTitle}. ${t.returnBody}` },
+    { kind: "box", title: t.returnAddressLabel, text: RETURN_ADDRESS },
+    { kind: "p", text: t.portalIntro },
+    ...portalParts(portal),
+    { kind: "alert", text: CASE_PORTAL_EMAIL.receiptsInName },
+    ...limitsParts(limits, c.frameProtectorEnabled),
+  ], ctx);
+}
+
+/** Reenvío del enlace personal al portal del caso. */
+export function customerPortalLinkEmail(c: PortalCaseEmailData, portal: { url: string; expiresAt: Date }, ctx: EmailContext): RenderedEmail {
+  const t = CASE_PORTAL_EMAIL.portalLink;
+  return customerEmail(t.subject(c.caseId), t.heading, c, [
+    { kind: "p", text: t.body },
+    { kind: "kv", rows: caseRows(c) },
+    ...portalParts(portal),
+    { kind: "small", text: CASE_PORTAL_EMAIL.receiptsInName },
+    { kind: "small", text: t.notRequested },
+  ], ctx);
+}
+
+function returnRows(c: PortalCaseEmailData, s: ShipmentEmailData): [string, string][] {
+  return [
+    ...caseRows(c),
+    ...shipmentRows(s),
+    [CASE_PORTAL_EMAIL.returnShippedAtLabel, isoDateToChile(s.shippedAt)],
+    ...(s.costClp !== null && s.costClp > 0 ? ([[CASE_PORTAL_EMAIL.declaredCostLabel, formatClp(s.costClp)]] as [string, string][]) : []),
+  ];
+}
+
+/** Confirmación al cliente del registro de la devolución del cuadro dañado. */
+export function customerReturnRegisteredEmail(c: PortalCaseEmailData, s: ShipmentEmailData, ctx: EmailContext, opts: { shippingItemCreated?: boolean } = {}): RenderedEmail {
+  const t = CASE_PORTAL_EMAIL.returnRegistered;
+  return customerEmail(t.subject(c.caseId), t.heading, c, [
+    { kind: "p", text: t.body },
+    { kind: "kv", rows: returnRows(c, s) },
+    ...(opts.shippingItemCreated && s.costClp ? [{ kind: "p" as const, text: t.shippingItem(formatClp(s.costClp)) }] : []),
+  ], ctx);
+}
+
+/** Aviso interno: el cliente registró la devolución del cuadro dañado. */
+export function internalReturnRegisteredEmail(c: InternalPortalCaseEmailData, s: ShipmentEmailData, ctx: EmailContext): RenderedEmail {
+  const t = CASE_PORTAL_EMAIL.returnRegistered;
+  return internalEmail(t.internalSubject(c.caseId), t.internalSubject(c.caseId), [
+    { kind: "p", text: t.internalBody },
+    { kind: "kv", rows: [["Cliente", c.customerName], ["Teléfono", c.phone], ["Correo", c.email], ...returnRows(c, s)] },
+  ], ctx, c.caseId);
+}
+
+/** Confirmación al cliente: llegó el cuadro dañado y se cerró el caso. */
+export function customerReturnReceivedEmail(c: PortalCaseEmailData, ctx: EmailContext): RenderedEmail {
+  const t = CASE_PORTAL_EMAIL.returnReceived;
+  return customerEmail(t.subject(c.caseId), t.heading, c, [
+    { kind: "ok", text: t.body },
+    { kind: "kv", rows: caseRows(c) },
+    { kind: "p", text: t.claimContinues },
+  ], ctx, "ok");
+}
+
+type ViewItem = PublicPortalView["claim"]["items"][number];
+
+function itemLine(it: ViewItem, withReview: boolean): string {
+  const base = `${EXPENSE_CATEGORY_LABELS[it.category]} · ${it.providerName} · ${isoDateToChile(it.documentDate)} · ${formatClp(it.amountClp)}`;
+  if (!withReview) return base;
+  const approved = it.status === "APPROVED" && it.approvedAmountClp !== null ? `: ${formatClp(it.approvedAmountClp)}` : "";
+  const note = it.reviewNote ? ` (${it.reviewNote})` : "";
+  return `${base} → ${EXPENSE_ITEM_STATUS_LABELS[it.status]}${approved}${note}`;
+}
+
+function payoutAccount(view: PublicPortalView): string | null {
+  const p = view.claim.payout;
+  return p ? `${bankAccountTypeLabel(p.bankAccountType)} ${p.bankAccountNumberMasked} · ${p.bankName}` : null;
+}
+
+/** Confirmación al cliente del envío de su rendición de gastos. */
+export function customerExpenseSubmittedEmail(c: PortalCaseEmailData, view: PublicPortalView, ctx: EmailContext): RenderedEmail {
+  const t = CASE_PORTAL_EMAIL.expenseSubmitted;
+  const account = payoutAccount(view);
+  return customerEmail(t.subject(c.caseId), t.heading, c, [
+    { kind: "p", text: t.body },
+    {
+      kind: "kv",
+      rows: [
+        ...caseRows(c),
+        [t.itemsCountLabel, String(view.claim.items.length)],
+        [t.claimedLabel, formatClp(view.claim.totals.claimed)],
+        ...(account ? ([[t.accountLabel, account]] as [string, string][]) : []),
+      ],
+    },
+    { kind: "box", title: t.itemsTitle, text: view.claim.items.map((it) => itemLine(it, false)).join("\n") },
+  ], ctx);
+}
+
+/** Aviso interno: el cliente envió su rendición (marca si el titular de la cuenta no es el cliente). */
+export function internalExpenseSubmittedEmail(c: InternalPortalCaseEmailData, view: PublicPortalView, ctx: EmailContext, opts: { payeeDiffers?: boolean } = {}): RenderedEmail {
+  const t = CASE_PORTAL_EMAIL.expenseSubmitted;
+  const account = payoutAccount(view);
+  return internalEmail(t.internalSubject(c.caseId), t.internalSubject(c.caseId), [
+    ...(opts.payeeDiffers ? [{ kind: "alert" as const, text: t.payeeDiffers }] : []),
+    { kind: "p", text: t.internalBody },
+    {
+      kind: "kv",
+      rows: [
+        ...caseRows(c),
+        ["Cliente", c.customerName],
+        [t.itemsCountLabel, String(view.claim.items.length)],
+        [t.claimedLabel, formatClp(view.claim.totals.claimed)],
+        ...(account ? ([[t.accountLabel, account]] as [string, string][]) : []),
+      ],
+    },
+    { kind: "box", title: t.itemsTitle, text: view.claim.items.map((it) => itemLine(it, false)).join("\n") },
+  ], ctx, c.caseId, opts.payeeDiffers ? "alert" : "neutral");
+}
+
+/** Resultado de la revisión (aprobada, parcial o rechazada) o devolución para corregir (DRAFT con nota). */
+export function customerExpenseResultEmail(c: PortalCaseEmailData, view: PublicPortalView, ctx: EmailContext): RenderedEmail {
+  const t = CASE_PORTAL_EMAIL.expenseResult;
+  const claim = view.claim;
+  const noteParts: Part[] = claim.reviewNote ? [{ kind: "box", title: t.noteTitle, text: claim.reviewNote }] : [];
+  if (claim.status === "DRAFT") {
+    return customerEmail(t.returnedSubject(c.caseId), t.returnedHeading, c, [{ kind: "caution", text: t.returned }, ...noteParts, { kind: "kv", rows: caseRows(c) }], ctx);
+  }
+  const lead = claim.status === "APPROVED" ? { kind: "ok" as const, text: t.approved } : claim.status === "PARTIALLY_APPROVED" ? { kind: "caution" as const, text: t.partial } : { kind: "alert" as const, text: t.rejected };
+  const account = payoutAccount(view);
+  const approved = claim.status === "APPROVED" || claim.status === "PARTIALLY_APPROVED";
+  return customerEmail(t.subject(c.caseId), t.heading, c, [
+    lead,
+    {
+      kind: "kv",
+      rows: [
+        ...caseRows(c),
+        [t.statusLabel, EXPENSE_CLAIM_STATUS_LABELS[claim.status]],
+        [t.claimedLabel, formatClp(claim.totals.claimed)],
+        [t.approvedLabel, formatClp(claim.totals.approved)],
+      ],
+    },
+    { kind: "box", title: t.itemsTitle, text: claim.items.map((it) => itemLine(it, true)).join("\n") },
+    ...noteParts,
+    ...(approved && account ? [{ kind: "p" as const, text: t.transferNext(account) }] : []),
+  ], ctx, claim.status === "APPROVED" ? "ok" : "neutral");
+}
+
+/** Aviso al cliente: se transfirió el reembolso. */
+export function customerExpensePaidEmail(c: PortalCaseEmailData, view: PublicPortalView, ctx: EmailContext, opts: { paymentReference?: string | null } = {}): RenderedEmail {
+  const t = CASE_PORTAL_EMAIL.expensePaid;
+  const account = payoutAccount(view);
+  const paidAt = view.claim.paidAt ? longDate(new Date(view.claim.paidAt)) : null;
+  return customerEmail(t.subject(c.caseId), t.heading, c, [
+    { kind: "ok", text: t.body },
+    {
+      kind: "kv",
+      rows: [
+        ...caseRows(c),
+        [t.amountLabel, formatClp(view.claim.totals.approved)],
+        ...(account ? ([[t.accountLabel, account]] as [string, string][]) : []),
+        ...(paidAt ? ([[t.paidAtLabel, paidAt]] as [string, string][]) : []),
+        ...(opts.paymentReference ? ([[t.referenceLabel, opts.paymentReference]] as [string, string][]) : []),
+      ],
+    },
+  ], ctx, "ok");
 }

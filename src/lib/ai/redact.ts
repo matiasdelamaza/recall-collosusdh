@@ -69,8 +69,16 @@ function replaceToken(text: string, token: string, placeholder: string): string 
   return out + text.slice(last);
 }
 
+/** Token del enlace personal al portal del caso (va en el fragmento de /mi-caso#…). */
+const PORTAL_LINK = /\/mi-caso#[A-Za-z0-9_-]+/g;
+
+/** Quita el token de los enlaces personales ("/mi-caso#[enlace personal]"): no debe guardarse ni salir del sistema. */
+export function redactPortalLinks(text: string): string {
+  return text.replace(PORTAL_LINK, "/mi-caso#[enlace personal]");
+}
+
 export function redactForAi(text: string, ctx: RedactContext = {}): string {
-  let out = text.normalize("NFC");
+  let out = redactPortalLinks(text.normalize("NFC"));
   if (ctx.greeting) out = redactGreeting(out);
   out = out.replace(EMAIL, "[correo]");
   if (ctx.caseId?.trim()) out = replaceToken(out, ctx.caseId.trim(), "{caso}");

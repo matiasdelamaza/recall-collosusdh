@@ -57,6 +57,13 @@
       "when": 1793373839155,
       "tag": "0007_ia",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796659283726,
+      "tag": "0008_rendicion_despacho",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireAdminApi } from "@/lib/admin/session";
-import { CASE_EXPORT_HEADERS, caseExportValues } from "@/lib/recall/case-export";
+import { CASE_EXPORT_HEADERS, caseExportRows } from "@/lib/recall/case-export";
 import { listAllCasesForExport, parseCaseFilters } from "@/lib/recall/cases";
 import { logAudit } from "@/lib/server/audit";
 import { buildXlsx } from "@/lib/xlsx";
@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
   });
   const filters = parseCaseFilters(params);
   const rows = await listAllCasesForExport(filters);
-  const file = buildXlsx({ sheetName: "Casos", headers: CASE_EXPORT_HEADERS, rows: rows.map(caseExportValues) });
+  const file = buildXlsx({ sheetName: "Casos", headers: CASE_EXPORT_HEADERS, rows: await caseExportRows(rows) });
 
   await logAudit({ type: "EXPORT_CSV", actor: auth.identity.actor, payload: { export: "casos", format: "xlsx", rows: rows.length, filters } });
 

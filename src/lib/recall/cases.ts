@@ -2,12 +2,15 @@
  * Consultas de casos para el panel interno (SOLO servidor).
  */
 import "server-only";
-import { and, asc, count, desc, eq, ilike, inArray, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import {
   auditEvents,
   caseFiles,
   caseNotes,
+  caseShipments,
+  expenseClaims,
+  expenseItems,
   recallCases,
   CASE_STATUSES,
   PRIORITIES,
@@ -16,7 +19,11 @@ import {
   type AuditEvent,
   type CaseFile,
   type CaseNote,
+  type CaseShipment,
+  type ExpenseClaim,
+  type ExpenseItem,
   type CaseStatus,
+  type ExpenseClaimStatus,
   type Priority,
   type RecallCase,
   type RequestType,
@@ -37,9 +44,13 @@ export interface CaseListFilters {
   requestType?: RequestType;
   /** "ALL" = todas las verificaciones de CASE_LIST_VERIFICATIONS (por defecto). */
   verification?: (typeof CASE_LIST_VERIFICATIONS)[number] | typeof VERIFICATION_ALL;
+  /** Devolución del cuadro dañado: NONE = despachado y sin devolución registrada; IN_TRANSIT = en camino; RECEIVED = recibida. */
+  returnStatus?: (typeof RETURN_FILTERS)[number];
   page?: number;
   pageSize?: number;
 }
+
+export const RETURN_FILTERS = ["NONE", "IN_TRANSIT", "RECEIVED"] as const;
 
 export const DEFAULT_PAGE_SIZE = 50;
 
@@ -74,9 +85,15 @@ export function parseCaseFilters(params: Record<string, string | string[] | unde
     accident: inList(pick("accident"), ["YES", "NO"] as const),
     requestType: inList(pick("requestType"), REQUEST_TYPES),
     verification: inList(pick("verification"), CASE_LIST_VERIFICATIONS) ?? VERIFICATION_ALL,
+    returnStatus: inList(pick("ret"), RETURN_FILTERS),
     page,
     pageSize: DEFAULT_PAGE_SIZE,
   };
+}
+
+/** Subconsulta EXISTS sobre case_shipments del caso de la fila, para un sentido y una condición extra. */
+function shipmentExists(direction: "OUTBOUND" | "RETURN", extra?: SQL): SQL {
+  return sql`exists (select 1 from ${caseShipments} where ${caseShipments.caseId} = ${recallCases.id} and ${caseShipments.direction} = ${direction}${extra ? sql` and ${extra}` : sql``})`;
 }
 
 function buildWhere(filters: CaseListFilters): SQL | undefined {
@@ -89,6 +106,10 @@ function buildWhere(filters: CaseListFilters): SQL | undefined {
   if (filters.requestType) conds.push(eq(recallCases.requestType, filters.requestType));
   if (filters.verification && filters.verification !== VERIFICATION_ALL) conds.push(eq(recallCases.serialVerificationStatus, filters.verification));
   else conds.push(inArray(recallCases.serialVerificationStatus, [...CASE_LIST_VERIFICATIONS]));
+
+  if (filters.returnStatus === "NONE") conds.push(sql`${shipmentExists("OUTBOUND")} and not ${shipmentExists("RETURN")}`);
+  else if (filters.returnStatus === "IN_TRANSIT") conds.push(shipmentExists("RETURN", isNull(caseShipments.receivedAt)));
+  else if (filters.returnStatus === "RECEIVED") conds.push(shipmentExists("RETURN", isNotNull(caseShipments.receivedAt)));
 
   const q = filters.q?.trim();
   if (q) {
@@ -133,6 +154,28 @@ export async function listCases(filters: CaseListFilters): Promise<CaseListResul
     .offset((page - 1) * pageSize);
 
   return { rows, total: Number(total), page, pageSize, totalPages: Math.max(1, Math.ceil(Number(total) / pageSize)) };
+}
+
+/** Resumen por caso para el listado: despacho/devolución y rendición. */
+export interface CaseListExtra {
+  outbound?: CaseShipment;
+  return?: CaseShipment;
+  claim?: { status: ExpenseClaimStatus; claimedClp: number; approvedClp: number };
+}
+
+/** Carga el resumen de despacho, devolución y rendición de los casos indicados (ids internos). */
+export async function getListExtras(ids: string[]): Promise<Map<string, CaseListExtra>> {
+  const out = new Map<string, CaseListExtra>();
+  if (ids.length === 0) return out;
+  // Importación diferida: el listado de casos no carga los módulos de despacho y rendición hasta necesitarlos.
+  const [{ getShipmentsByCaseIds }, { getClaimSummariesByCaseIds }] = await Promise.all([import("./shipments"), import("./expenses")]);
+  const [shipments, claims] = await Promise.all([getShipmentsByCaseIds(ids), getClaimSummariesByCaseIds(ids)]);
+  for (const id of ids) {
+    const sh = shipments.get(id);
+    const claim = claims.get(id);
+    out.set(id, { outbound: sh?.outbound, return: sh?.return, claim });
+  }
+  return out;
 }
 
 /** Todas las filas que cumplen los filtros (para exportación). Límite de seguridad: 20.000. */
@@ -180,4 +223,57 @@ export async function getCaseFile(fileId: string): Promise<(CaseFile & { caseIdP
   const r = rows[0];
   if (!r) return null;
   return { ...r.file, caseIdPublic: r.caseIdPublic };
+}
+
+/** Rendición del caso con sus ítems, para el detalle del panel. */
+export async function getCaseExpenseDetail(caseUuid: string): Promise<{ claim: ExpenseClaim; items: ExpenseItem[] } | null> {
+  const db = await getDb();
+  const claim = await db.query.expenseClaims.findFirst({ where: eq(expenseClaims.caseId, caseUuid) });
+  if (!claim) return null;
+  const items = await db.select().from(expenseItems).where(eq(expenseItems.claimId, claim.id)).orderBy(asc(expenseItems.createdAt));
+  return { claim, items };
+}
+
+export interface ClaimListRow {
+  claimId: string;
+  caseId: string;
+  customerName: string;
+  status: ExpenseClaimStatus;
+  claimedClp: number;
+  approvedClp: number;
+  /** Aprobado si la rendición está pagada; 0 en otro caso. */
+  paidClp: number;
+  updatedAt: Date;
+}
+
+/** Listado de rendiciones para el panel (sin borradores vacíos), opcionalmente filtrado por estado. */
+export async function listClaimsForAdmin(status?: ExpenseClaimStatus): Promise<ClaimListRow[]> {
+  const db = await getDb();
+  const rows = await db
+    .select({
+      claimId: expenseClaims.id,
+      caseId: recallCases.caseId,
+      customerName: recallCases.customerName,
+      status: expenseClaims.status,
+      updatedAt: expenseClaims.updatedAt,
+      claimed: sql<number>`coalesce(sum(${expenseItems.amountClp}), 0)`,
+      approved: sql<number>`coalesce(sum(case when ${expenseItems.status} = 'APPROVED' then ${expenseItems.approvedAmountClp} else 0 end), 0)`,
+    })
+    .from(expenseClaims)
+    .innerJoin(recallCases, eq(expenseClaims.caseId, recallCases.id))
+    .leftJoin(expenseItems, eq(expenseItems.claimId, expenseClaims.id))
+    .where(status ? eq(expenseClaims.status, status) : undefined)
+    .groupBy(expenseClaims.id, recallCases.caseId, recallCases.customerName)
+    .orderBy(desc(expenseClaims.updatedAt))
+    .limit(500);
+  return rows.map((r) => ({
+    claimId: r.claimId,
+    caseId: r.caseId,
+    customerName: r.customerName,
+    status: r.status,
+    claimedClp: Number(r.claimed),
+    approvedClp: Number(r.approved),
+    paidClp: r.status === "PAID" ? Number(r.approved) : 0,
+    updatedAt: r.updatedAt,
+  }));
 }

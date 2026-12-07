@@ -85,6 +85,8 @@ Indicadores que debes poder reportar (brief §31): total de series afectadas car
 
 Las exportaciones contienen datos personales: compártelas con Polygon solo de forma agregada o con los campos estrictamente necesarios, y elimínalas cuando dejen de usarse.
 
+Para cobrar a Polygon los gastos del recall usa el **Informe para Polygon** y el paquete de comprobantes (ver §11.7). La planilla de casos incluye al final las columnas de despacho y devolución del cuadro.
+
 ## 8. Qué NO decir a los clientes (brief §4, §33, §36)
 
 No afirmar ni sugerir:
@@ -115,3 +117,43 @@ Si pregunta por plazos: "Aún no tenemos una fecha confirmada por Polygon; le in
 - **Semanal**: revisar *Revisión manual*, *Caso duplicado* y *Cliente no contactable*; exportar resumen de métricas para el responsable de la campaña y para Polygon.
 - **Al recibir cuadros**: actualizar estados en lote (asignado → en tránsito → recibido) y agendar servicios.
 - **Cierre de campaña**: todos los casos en *Reemplazado* / *Cerrado* / *Serie inválida*; aplicar la política de retención de datos definida por Cross Mountain.
+
+## 11. Despacho, devolución del cuadro dañado y rendición de gastos
+
+Polygon cubre todos los gastos del reemplazo. El cliente rinde lo que pagó (mano de obra del taller, flete de la devolución, protector si corresponde) en el portal de su caso, y Cross Mountain le transfiere lo aprobado.
+
+### 11.1 Registrar el despacho del cuadro nuevo y enviar el enlace
+1. En el caso (`/admin/casos/RCDH-XXXXX`), sección de despacho: transportista (si es "Otro", su nombre), N° de seguimiento, fecha, costo en CLP (opcional, lo que pagó Cross Mountain) y comprobante (opcional, foto o PDF).
+2. Marca **"Enviar al cliente los datos del despacho y su enlace personal"**. El cliente recibe los datos del envío, las instrucciones para devolver el cuadro dañado, la tabla de topes y su enlace personal (`/mi-caso`, vigente 90 días; se valida con su RUT).
+3. Si el cliente pierde el correo o el enlace venció: **"Reenviar enlace personal"** (el enlace anterior deja de funcionar).
+4. Registra el costo del despacho siempre que lo tengas: los despachos sin costo no se suman al cobro a Polygon.
+
+### 11.2 Devolución del cuadro dañado
+- El cliente la registra en su portal (transportista, seguimiento, fecha y foto/PDF del comprobante de envío). Si informa el monto pagado, se crea automáticamente un ítem de flete en su rendición con el mismo comprobante.
+- Postventa recibe un aviso interno. Cuando el cuadro llegue, en el caso o desde la lista usa **"Cuadro dañado recibido · cerrar caso"**: el caso pasa a *Cerrado* y el cliente recibe la confirmación. Cerrar el caso **no** detiene la rendición: el cliente puede seguir rindiendo y Postventa revisando y pagando.
+
+### 11.3 Protector de cuadro
+Solo se puede rendir si Postventa lo habilita en el caso (casilla **"Este caso incluye protector de cuadro"**). Por defecto está deshabilitado.
+
+### 11.4 Topes de reembolso
+En `/admin/rendiciones` → **Topes de reembolso**: un monto por categoría, que aplica por caso (la suma de los ítems de la categoría no puede superarlo). Una categoría sin tope queda "Por definir" y el cliente **no** puede rendirla. Los montos están pendientes de definición (ver `docs/PENDIENTES.md`).
+
+### 11.5 Revisar una rendición
+1. `/admin/rendiciones` lista las rendiciones por estado; abre el caso para revisarla.
+2. Por cada ítem abre el comprobante y verifica que la **boleta o factura esté a nombre del cliente** (el cliente lo declara al subirla). Aprueba (puedes aprobar un monto menor al rendido, nunca mayor ni por sobre el tope) o rechaza indicando el motivo (lo ve el cliente).
+3. Si el titular de la cuenta bancaria es distinto del cliente, el panel lo marca en rojo: confírmalo con el cliente antes de pagar.
+4. Con todos los ítems revisados: **"Finalizar revisión"** (aprobada, aprobada parcialmente o rechazada; se avisa al cliente). Si falta información, **"Devolver al cliente"** con la indicación de qué corregir.
+
+### 11.6 Pagar
+Transfiere a la cuenta informada y luego **"Marcar pagada"** con la referencia de la transferencia (N° de operación). Solo se puede marcar una rendición aprobada; el cliente recibe el aviso.
+
+### 11.7 Informe para Polygon y paquete de comprobantes
+- **Informe para Polygon** (`/api/admin/exportar/polygon.xlsx`, botón en el panel): hojas *Resumen* (totales por categoría rendido / aprobado / pagado, costo de despachos de Cross Mountain y **total a cobrar = pagado a clientes + despachos del cuadro nuevo**; el flete de devolución ya está dentro de lo pagado a los clientes), *Casos*, *Gastos* y *Despachos*. No incluye datos bancarios, RUT ni datos de contacto.
+- **Rendiciones (CSV)** (`/api/admin/exportar/rendiciones.csv`): una fila por ítem, para control interno (incluye el nombre del cliente; sin número de cuenta).
+- **Paquete de comprobantes** (desde un computador con acceso a la base y al almacenamiento de producción):
+
+  ```bash
+  npm run reporte:comprobantes -- --out ./polygon
+  ```
+
+  Descarga cada comprobante a `./polygon/RCDH-XXXXX/gasto-{n}-{categoría}.ext` (p. ej. `gasto-1-frame-labor.pdf`) y `./polygon/RCDH-XXXXX/despacho-{ida|vuelta}.ext` (mismos nombres que la columna "Archivo de comprobante" del informe) y deja el informe Excel en la misma carpeta. Al final indica cuántos archivos descargó y cuáles faltan. Comprime la carpeta y envíala a Polygon por un canal seguro; bórrala de tu equipo cuando ya no se use.

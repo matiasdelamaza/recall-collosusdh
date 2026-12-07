@@ -12,6 +12,9 @@ import { ADMIN } from "@/lib/copy/es-admin";
 import { SERIALS_CSV_MAX_BYTES } from "@/lib/limits";
 import { getBroadcastTestEmails } from "@/lib/config";
 import { BROADCAST_TARGETS, notifyStageChange, sendBroadcast, sendBroadcastTest, type BroadcastTarget } from "@/lib/recall/follow-up";
+import { ExpenseRuleError } from "@/lib/recall/expenses";
+import { markReturnReceived } from "@/lib/recall/shipments";
+import { changeCaseStatus, safeBackUrl } from "@/lib/recall/case-status";
 import { sendFromInbox } from "@/lib/recall/inbox";
 import { getMessage, linkSenderToCase, markCaseCalled, markInboundHandled } from "@/lib/recall/mailbox";
 import { importOutreach, OutreachCsvError, rebuildCaseEmails } from "@/lib/recall/email-backfill";
@@ -54,19 +57,38 @@ export async function updateCaseStatus(formData: FormData): Promise<void> {
   const status = str(formData, "status", 40) as CaseStatus;
   const row = await loadCase(caseId);
   if (!row || !(CASE_STATUSES as readonly string[]).includes(status)) caseRedirect(caseId, "invalid");
-  if (row.caseStatus === status) caseRedirect(caseId, "statusUpdated");
-  const now = new Date();
-  const closes = status === "CLOSED" || status === "REPLACED";
-  const db = await getDb();
-  const [updated] = await db
-    .update(recallCases)
-    .set({ caseStatus: status, updatedAt: now, closedAt: closes ? now : row.closedAt })
-    .where(eq(recallCases.id, row.id))
-    .returning();
-  await logAudit({ type: "STATUS_CHANGED", actor, caseId: row.id, payload: { from: row.caseStatus, to: status } });
-  // Aviso al cliente de la nueva etapa (solo unidades afectadas y etapas del reemplazo).
-  const notified = isChecked(formData, "notifyCustomer") && updated ? await notifyStageChange(updated) : false;
+  const { notified } = await changeCaseStatus(row, status, { actor, notify: isChecked(formData, "notifyCustomer") });
   caseRedirect(caseId, notified ? "statusUpdatedNotified" : "statusUpdated");
+}
+
+/** Cierra un caso desde el listado y vuelve al listado con sus filtros. */
+export async function closeCaseFromListAction(formData: FormData): Promise<void> {
+  const { actor } = await requireAdmin();
+  const back = safeBackUrl(str(formData, "back", 500));
+  const row = await loadCase(str(formData, "caseId", 20));
+  if (!row) redirect(withMsg(back, "invalid"));
+  await changeCaseStatus(row, "CLOSED", { actor, notify: false });
+  revalidatePath("/admin");
+  revalidatePath(`/admin/casos/${row.caseId}`);
+  redirect(withMsg(back, "caseClosed"));
+}
+
+/** Marca el cuadro dañado como recibido (cierra el caso) desde el listado. */
+export async function receiveReturnFromListAction(formData: FormData): Promise<void> {
+  const { actor } = await requireAdmin();
+  const back = safeBackUrl(str(formData, "back", 500));
+  const row = await loadCase(str(formData, "caseId", 20));
+  if (!row) redirect(withMsg(back, "invalid"));
+  let notified: boolean;
+  try {
+    ({ notified } = await markReturnReceived(row.id, actor));
+  } catch (err) {
+    if (!(err instanceof ExpenseRuleError)) throw err;
+    redirect(withMsg(back, "invalid"));
+  }
+  revalidatePath("/admin");
+  revalidatePath(`/admin/casos/${row.caseId}`);
+  redirect(withMsg(back, notified ? "returnReceived" : "returnReceivedNotNotified"));
 }
 
 export async function assignCase(formData: FormData): Promise<void> {
