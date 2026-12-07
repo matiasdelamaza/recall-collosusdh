@@ -43,7 +43,7 @@ export const PORTAL = {
     title: "Devolución del cuadro dañado",
     intro:
       "El cuadro dañado debe devolverse a Cross Mountain para ser destruido. Empácalo con cuidado, envíalo con el transportista que prefieras y registra aquí los datos del envío con el comprobante.",
-    addressTitle: "Dirección de envío",
+    addressTitle: "Dirección de devolución",
     statusLabel: "Estado",
     statusPending: "Pendiente de envío",
     statusInTransit: "En camino",
