@@ -10,3 +10,6 @@ out
 tsconfig.tsbuildinfo
 next-env.d.ts
 coverage
+
+# Notas de traspaso del método orquestar (locales)
+.orquestar/
