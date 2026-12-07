@@ -666,7 +666,7 @@ export const MODELS = {
  * Dirección e instrucciones de devolución del cuadro dañado a Cross Mountain.
  * Confirmada por Cross Mountain el 07-12-2026.
  */
-export const RETURN_ADDRESS = "Volcán Láscar 801, Bodega 2A, Pudahuel";
+export const RETURN_ADDRESS = "Cross Mountain — Volcán Láscar 801, Bodega 2A, Pudahuel, Región Metropolitana";
 
 /** Nombres visibles de los transportistas (correos y portal del cliente). */
 export const SHIPPING_CARRIER_LABELS: Record<ShippingCarrier, string> = {

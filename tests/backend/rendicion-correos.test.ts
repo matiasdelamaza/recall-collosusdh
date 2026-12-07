@@ -107,7 +107,7 @@ describe("correos de despacho, devolución y rendición", () => {
     expect(m.text).toContain("Fecha de despacho: 03-12-2026");
     expect(m.text).toContain("devolver el cuadro dañado a Cross Mountain para su destrucción");
     expect(m.text).toContain(RETURN_ADDRESS);
-    expect(RETURN_ADDRESS).toBe("Volcán Láscar 801, Bodega 2A, Pudahuel");
+    expect(RETURN_ADDRESS).toBe("Cross Mountain — Volcán Láscar 801, Bodega 2A, Pudahuel, Región Metropolitana");
     expect(m.text).toContain(PORTAL.url);
     expect(m.text).toContain("vence el 7 de marzo de 2027");
     expect(m.text).toContain("emitidas a tu nombre");
@@ -126,8 +126,8 @@ describe("correos de despacho, devolución y rendición", () => {
 
   it("muestra la dirección de devolución confirmada", () => {
     const m = templates.customerShipmentDispatchedEmail(CASE, SHIPMENT, PORTAL, LIMITS, CTX);
-    expect(m.text).toContain("Volcán Láscar 801, Bodega 2A, Pudahuel");
-    expect(m.html).toContain("Volcán Láscar 801, Bodega 2A, Pudahuel");
+    expect(m.text).toContain("Cross Mountain — Volcán Láscar 801, Bodega 2A, Pudahuel, Región Metropolitana");
+    expect(m.html).toContain("Cross Mountain — Volcán Láscar 801, Bodega 2A, Pudahuel, Región Metropolitana");
     expect(m.text).not.toContain("[POR DEFINIR: dirección de devolución]");
     expect(m.html).not.toContain("[POR DEFINIR: dirección de devolución]");
   });
