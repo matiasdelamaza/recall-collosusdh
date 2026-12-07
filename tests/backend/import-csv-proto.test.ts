@@ -1,3 +1,4 @@
+import { parse } from "csv-parse/sync";
 import { describe, expect, it } from "vitest";
 import { setupTestEnv } from "./helpers";
 
@@ -19,12 +20,28 @@ describe("parseSerialsCsv con cabecera __proto__", () => {
     expect(r.rows.map((x) => x.serialNumber)).toEqual(["IMP-0003", "IMP-0004"]);
   });
 
-  it("no contamina Object.prototype ni cambia el prototipo de los registros", () => {
+  it("no contamina Object.prototype con cabeceras __proto__", () => {
     const before = Object.getOwnPropertyNames(Object.prototype).sort();
     parseSerialsCsv("serial_number,__proto__,polluted\nIMP-0005,x,y\n");
     parseSerialsCsv("__proto__\nIMP-0006\n");
     expect(Object.getOwnPropertyNames(Object.prototype).sort()).toEqual(before);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     expect(({} as Record<string, unknown>).serial_number).toBeUndefined();
+  });
+
+  it("conserva __proto__ en la lista de columnas encontradas al faltar serial_number", () => {
+    const r = parseSerialsCsv("__proto__\nIMP-0006\n");
+    expect(r.errors[0]!.message).toContain("Columnas encontradas: __proto__");
+  });
+
+  it("csv-parse no reemplaza el prototipo del registro con group_columns_by_name (GHSA-8cw4-87c7-c6xx)", () => {
+    const records = parse("__proto__,__proto__\na,b\n", {
+      columns: true,
+      group_columns_by_name: true,
+    }) as unknown[];
+    expect(records).toHaveLength(1);
+    for (const rec of records) {
+      expect(Object.getPrototypeOf(rec)).toBe(Object.prototype);
+    }
   });
 });
