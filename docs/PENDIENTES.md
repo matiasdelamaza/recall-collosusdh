@@ -36,6 +36,7 @@ Nada de esta lista debe inventarse. Mientras un ítem esté pendiente, el sitio 
 | [ ] | Procedimiento de notificación del recall ante las autoridades chilenas | Ver §C |
 | [ ] | Logos oficiales de Cross Mountain | `public/` (marca tipográfica provisional) |
 | [ ] | Fecha de "Última actualización" del pie | Se muestra la fecha de build; si se prefiere una fecha editorial, definirla en `FOOTER` en `src/lib/copy/es.ts` |
+| [ ] | Montos de los topes de reembolso por categoría (mano de obra del taller, flete, protector de cuadro, otros) | `/admin/rendiciones` → Topes de reembolso (ajuste `expense_limits`). Mientras una categoría esté "Por definir" el cliente no puede rendirla |
 
 ## C. Nota regulatoria (brief §40)
 
@@ -70,3 +71,9 @@ Pendiente y **solo puede hacerlo Cross Mountain** (por permisos o por tratarse d
    - Al lanzar con dominio: `NEXT_PUBLIC_SITE_URL=https://recallcollosusdh.cl` y `NEXT_PUBLIC_NOINDEX=false`
 4. **Redesplegar** tras cambiar variables (Deployments → Redeploy).
 5. Comprobar: `/api/health?storage=1` → `{"ok":true,"db":"ok","storage":{"provider":"vercel-blob","ok":true}}`; `/` muestra el aviso de modo interino; `/admin` pide contraseña.
+
+## Pendientes técnicos (07-12-2026)
+
+- **Next.js 16.4.3 con aviso de seguridad**: actualizar a la versión parcheada en cuanto esté disponible (`npm view next versions`), correr `npm run typecheck`, `npm test` y un build antes de desplegar.
+- **`npm run audit:copy` tiene un hallazgo preexistente** en `src/lib/email/templates.ts:318` (la palabra `AFFECTED` dentro de una URL interna del panel en un correo interno, no visible para clientes). Revisar si corresponde marcarlo con `// audit-copy: ignore` o reescribir esa URL.
+- **Migración 0008** (`docs/supabase/0008_rendicion_despacho.sql`) debe aplicarse en Supabase antes de desplegar la rendición de gastos (ver `docs/DESPLIEGUE.md` §5).

@@ -6,6 +6,7 @@
  *
  * Los valores "[POR DEFINIR]" son datos que Cross Mountain aún debe confirmar. NO inventar.
  */
+import type { ExpenseCategory, ExpenseClaimStatus, ExpenseItemStatus, ShippingCarrier } from "@/db/schema";
 
 export const BRAND = {
   manufacturer: "Polygon Bikes",
@@ -657,4 +658,191 @@ export const MODELS = {
     },
   ],
   photoPending: "Fotografía oficial pendiente",
+} as const;
+
+// ── Despacho del cuadro nuevo, devolución del cuadro dañado y rendición de gastos ──
+
+/**
+ * Dirección e instrucciones de devolución del cuadro dañado a Cross Mountain.
+ * Cross Mountain aún debe confirmarla: NO inventar una dirección.
+ */
+export const RETURN_ADDRESS = "[POR DEFINIR: dirección de devolución]";
+
+/** Nombres visibles de los transportistas (correos y portal del cliente). */
+export const SHIPPING_CARRIER_LABELS: Record<ShippingCarrier, string> = {
+  STARKEN: "Starken",
+  CHILEXPRESS: "Chilexpress",
+  BLUE_EXPRESS: "Blue Express",
+  FEDEX: "FedEx",
+  CORREOS_CHILE: "Correos de Chile",
+  OTHER: "Otro",
+};
+
+/** Categorías de gasto rendible (correos y portal del cliente). */
+export const EXPENSE_CATEGORY_LABELS: Record<ExpenseCategory, string> = {
+  FRAME_LABOR: "Mano de obra del taller (cambio de cuadro)",
+  SHIPPING: "Envío / flete",
+  FRAME_PROTECTOR: "Protector de cuadro",
+  OTHER: "Otro",
+};
+
+/** Estados de la rendición tal como los ve el cliente. */
+export const EXPENSE_CLAIM_STATUS_LABELS: Record<ExpenseClaimStatus, string> = {
+  DRAFT: "En preparación",
+  SUBMITTED: "Enviada a revisión",
+  APPROVED: "Aprobada",
+  PARTIALLY_APPROVED: "Aprobada parcialmente",
+  REJECTED: "Rechazada",
+  PAID: "Pagada",
+};
+
+/** Estado de revisión de cada gasto tal como lo ve el cliente. */
+export const EXPENSE_ITEM_STATUS_LABELS: Record<ExpenseItemStatus, string> = {
+  PENDING: "Pendiente de revisión",
+  APPROVED: "Aprobado",
+  REJECTED: "Rechazado",
+};
+
+/** Tipos de cuenta bancaria para la transferencia (la clave se guarda; el texto se muestra). */
+export const BANK_ACCOUNT_TYPE_LABELS = {
+  CORRIENTE: "Cuenta corriente",
+  VISTA: "Cuenta vista",
+  AHORRO: "Cuenta de ahorro",
+  RUT: "Cuenta RUT",
+} as const;
+
+/** Mensajes de validación de gastos, datos de pago y envíos (portal del cliente y panel). */
+export const EXPENSE_VALIDATION = {
+  category: "Selecciona la categoría del gasto.",
+  amount: "Ingresa un monto en pesos, sin decimales, entre $1 y $5.000.000.",
+  description: "Describe brevemente el gasto (entre 3 y 300 caracteres).",
+  provider: "Indica quién emitió el comprobante (taller, tienda o transportista).",
+  documentDate: "Ingresa la fecha del comprobante.",
+  documentDateFuture: "La fecha no puede ser posterior a hoy.",
+  receiptInCustomerName: "Debes declarar que la boleta o factura está emitida a tu nombre.",
+  carrier: "Selecciona el transportista.",
+  carrierOther: "Indica el nombre del transportista.",
+  tracking: "Ingresa el número de seguimiento.",
+  shippedAt: "Ingresa la fecha de envío.",
+  cost: "Ingresa un monto en pesos, sin decimales (máximo $5.000.000).",
+  payeeName: "Ingresa el nombre del titular de la cuenta.",
+  payeeRut: "Ingresa un RUT válido del titular (ej.: 12.345.678-9).",
+  bankName: "Indica el banco.",
+  bankAccountType: "Selecciona el tipo de cuenta.",
+  bankAccountNumber: "Ingresa el número de cuenta: solo números, entre 4 y 30 dígitos.",
+  comment: "El comentario no puede superar 500 caracteres.",
+  limit: "Ingresa un monto entero en pesos (0 o más) o deja el campo vacío.",
+} as const;
+
+/** Reglas de la rendición y de los envíos que el sistema rechaza (mensajes en español). */
+export const EXPENSE_ERRORS = {
+  notDraft: "La rendición ya fue enviada: no se pueden modificar sus gastos.",
+  categoryNotAllowed: "Esta categoría de gasto no está habilitada para tu caso.",
+  itemNotFound: "No encontramos el gasto indicado.",
+  itemFromReturn: "Este gasto se creó con la devolución del cuadro dañado: se actualiza al registrar nuevamente la devolución.",
+  noItems: "Agrega al menos un gasto antes de enviar la rendición.",
+  claimNotFound: "No encontramos la rendición de gastos.",
+  notSubmitted: "La rendición no está en revisión.",
+  overAmount: "El monto aprobado no puede superar el monto rendido.",
+  overLimit: (category: string, limit: string, available: string) =>
+    `El monto aprobado supera el tope de la categoría ${category} (${limit} por caso; disponible: ${available}).`,
+  approvedOverLimit: (category: string, approved: string, limit: string) =>
+    `Lo aprobado en ${category} (${approved}) supera el tope vigente (${limit} por caso): ajusta la revisión antes de finalizar.`,
+  returnLocked: "Tu rendición ya fue enviada; contáctanos para corregir la devolución.",
+  limitUndefined: "La categoría no tiene tope definido: no se puede aprobar todavía.",
+  pendingItems: "Quedan gastos sin revisar: aprueba o rechaza cada uno antes de finalizar.",
+  notApproved: "Solo se puede marcar como pagada una rendición aprobada.",
+  paymentReference: "Ingresa la referencia de la transferencia.",
+  returnNote: "Indica al cliente qué debe corregir.",
+  noOutbound: "Aún no registramos el despacho de tu cuadro nuevo.",
+  returnAlreadyReceived: "Ya recibimos el cuadro dañado: la devolución no se puede modificar.",
+  noReturn: "El cliente aún no registra la devolución del cuadro dañado.",
+} as const;
+
+/** Textos de los correos de despacho, enlace personal, devolución y rendición de gastos. */
+export const CASE_PORTAL_EMAIL = {
+  carrierLabel: "Transportista",
+  trackingLabel: "Número de seguimiento",
+  shippedAtLabel: "Fecha de despacho",
+  returnShippedAtLabel: "Fecha de envío",
+  declaredCostLabel: "Monto pagado por el envío",
+  portalButton: "Ir a mi caso",
+  portalExpires: (date: string) => `Este enlace es personal y vence el ${date}. Para ingresar te pediremos tu RUT. No lo compartas.`,
+  receiptsInName: "Todas las boletas y facturas deben estar emitidas a tu nombre. No podremos reembolsar comprobantes a nombre de otra persona.",
+  limitsTitle: "Topes de reembolso por caso",
+  limitsToDefine: "[POR DEFINIR]",
+  limitsNote: "Las categorías con tope por definir aún no se pueden rendir: te avisaremos cuando estén disponibles.",
+  dispatched: {
+    subject: (caseId: string) => `Despachamos tu cuadro de reemplazo – caso ${caseId}`,
+    heading: "Tu cuadro de reemplazo va en camino",
+    body: "Despachamos el cuadro de reemplazo de tu bicicleta. Estos son los datos del envío:",
+    returnTitle: "Devolución del cuadro dañado",
+    returnBody:
+      "Una vez realizado el cambio de cuadro, debes devolver el cuadro dañado a Cross Mountain para su destrucción. Paga el envío y guarda el comprobante: puedes rendirlo como gasto de envío.",
+    returnAddressLabel: "Dirección e instrucciones de devolución",
+    portalIntro:
+      "En tu enlace personal puedes registrar la devolución del cuadro dañado (transportista, número de seguimiento y foto o PDF del comprobante de envío) y rendir los gastos asociados al cambio de cuadro:",
+  },
+  portalLink: {
+    subject: (caseId: string) => `Tu enlace personal del caso ${caseId} – Polygon Collosus DH`,
+    heading: "Tu enlace personal",
+    body: "Te enviamos tu enlace personal para registrar la devolución del cuadro dañado y rendir los gastos asociados al cambio de cuadro. Los enlaces enviados anteriormente dejan de funcionar.",
+    notRequested: "Si no esperabas este correo, respóndelo para avisarnos.",
+  },
+  returnRegistered: {
+    subject: (caseId: string) => `Registramos la devolución del cuadro dañado – caso ${caseId}`,
+    heading: "Registramos tu devolución",
+    body: "Recibimos los datos de envío del cuadro dañado. Te avisaremos cuando llegue a Cross Mountain.",
+    shippingItem: (amount: string) => `Agregamos el envío a tu rendición de gastos por ${amount}. Revisa y envía tu rendición desde tu enlace personal.`,
+    internalSubject: (caseId: string) => `Devolución registrada · ${caseId}`,
+    internalBody: "El cliente registró el envío del cuadro dañado. Cuando llegue, márcalo como recibido en el panel: el caso se cerrará automáticamente.",
+  },
+  returnReceived: {
+    subject: (caseId: string) => `Recibimos tu cuadro dañado – caso ${caseId}`,
+    heading: "Recibimos el cuadro dañado",
+    body: "Recibimos en Cross Mountain el cuadro dañado que nos enviaste; será destruido según el procedimiento de la campaña. Con esto cerramos tu caso.",
+    claimContinues: "Si tienes una rendición de gastos en curso, la seguiremos gestionando: el cierre del caso no la detiene.",
+  },
+  expenseSubmitted: {
+    subject: (caseId: string) => `Recibimos tu rendición de gastos – caso ${caseId}`,
+    heading: "Recibimos tu rendición de gastos",
+    body: "Nuestro equipo revisará cada comprobante y te informaremos el resultado por correo.",
+    itemsTitle: "Gastos rendidos",
+    itemsCountLabel: "Gastos",
+    claimedLabel: "Total rendido",
+    accountLabel: "Cuenta de destino",
+    internalSubject: (caseId: string) => `Rendición de gastos enviada · ${caseId}`,
+    internalBody: "El cliente envió su rendición de gastos. Revisa cada comprobante (debe estar a nombre del cliente) y finaliza la revisión en el panel.",
+    payeeDiffers: "El titular de la cuenta no es el cliente del caso: revisa antes de aprobar.",
+  },
+  expenseResult: {
+    subject: (caseId: string) => `Resultado de tu rendición de gastos – caso ${caseId}`,
+    heading: "Revisamos tu rendición de gastos",
+    approved: "Aprobamos tu rendición de gastos.",
+    partial: "Aprobamos parcialmente tu rendición de gastos. Abajo verás el detalle de cada gasto.",
+    rejected: "No pudimos aprobar los gastos de tu rendición. Abajo verás el motivo de cada uno.",
+    statusLabel: "Estado de la rendición",
+    claimedLabel: "Total rendido",
+    approvedLabel: "Total aprobado",
+    itemsTitle: "Detalle de los gastos",
+    noteTitle: "Comentario de Postventa",
+    transferNext: (account: string) => `Realizaremos la transferencia a la cuenta ${account} y te avisaremos cuando esté hecha.`,
+    returnedSubject: (caseId: string) => `Tu rendición de gastos necesita correcciones – caso ${caseId}`,
+    returnedHeading: "Revisa tu rendición de gastos",
+    returned:
+      "Revisamos tu rendición de gastos y necesitamos que corrijas algunos datos antes de continuar. Ingresa con el enlace personal que te enviamos, haz los cambios y vuelve a enviarla.",
+  },
+  expensePaid: {
+    subject: (caseId: string) => `Transferimos el reembolso de tus gastos – caso ${caseId}`,
+    heading: "Transferimos tu reembolso",
+    body: "Realizamos la transferencia del reembolso de tu rendición de gastos.",
+    amountLabel: "Monto transferido",
+    accountLabel: "Cuenta de destino",
+    paidAtLabel: "Fecha de pago",
+    referenceLabel: "Referencia de la transferencia",
+  },
+  /** Filas del despacho en el correo de cambio de etapa. */
+  followUpCarrierLabel: "Transportista del despacho",
+  followUpTrackingLabel: "Número de seguimiento",
+  internalCaseButton: "Ver caso",
 } as const;

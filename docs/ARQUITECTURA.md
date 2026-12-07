@@ -35,7 +35,7 @@
                          ├─ base de series: importar CSV, PENDING ↔ COMPLETE, reprocesar pendientes
                          └─ /api/admin/archivos/[id], /api/admin/exportar/*.csv
 
-  Scripts (CLI): db:migrate · serials:import · cases:reprocess · db:seed:dev · audit:copy
+  Scripts (CLI): db:migrate · serials:import · cases:reprocess · db:seed:dev · audit:copy · reporte:comprobantes
 ```
 
 ## 2. Modelo de datos (`src/db/schema.ts`)
@@ -52,7 +52,13 @@ Dialecto PostgreSQL vía Drizzle ORM. Idéntico en producción (PostgreSQL/Supab
 | `audit_events` | Bitácora: creación de casos, cambios de estado, correos, importaciones, accesos admin, exportaciones, actividad sospechosa. |
 | `serial_lookups` | Cada consulta de serie (serie normalizada, resultado, IP hasheada, user agent). Alimenta métricas y la detección de enumeración. |
 | `analytics_events` | Eventos de analítica interna: **solo nombre y fecha**. Nunca datos personales. |
-| `settings` | Configuración operativa clave/valor. Clave principal: `serial_database_status` (`PENDING` \| `COMPLETE`). |
+| `settings` | Configuración operativa clave/valor. Claves: `serial_database_status` (`PENDING` \| `COMPLETE`) y `expense_limits` (topes de reembolso por categoría, JSON; `null` = por definir). |
+| `case_shipments` | Envíos del caso, uno por sentido: `OUTBOUND` (cuadro nuevo, lo registra Postventa, costo pagado por Cross Mountain) y `RETURN` (cuadro dañado, lo registra el cliente). Transportista (`OTHER` exige nombre), seguimiento, fecha, costo CLP, comprobante (clave privada), recepción (`received_at`). |
+| `case_portal_access` | Enlace personal del cliente al portal de su caso: solo el sha256 del token, vencimiento, envío y último uso. Uno vigente por caso. |
+| `expense_claims` | Rendición de gastos (una por caso): estado (`DRAFT` → `SUBMITTED` → `APPROVED` / `PARTIALLY_APPROVED` / `REJECTED` → `PAID`), datos de transferencia, `payee_differs` (titular distinto del cliente), revisión y pago. |
+| `expense_items` | Ítems de la rendición: categoría (`FRAME_LABOR`, `SHIPPING`, `FRAME_PROTECTOR`, `OTHER`), monto CLP, proveedor, fecha, comprobante, declaración de "a nombre del cliente", estado y monto aprobado. `shipment_id` liga el ítem de flete creado desde la devolución. |
+
+`recall_cases.frame_protector_enabled` (por defecto `false`) habilita el protector de cuadro como categoría rendible en ese caso. Migración: `drizzle/0008_rendicion_despacho.sql` (producción: `docs/supabase/0008_rendicion_despacho.sql`).
 
 ## 3. Estados de verificación (`serial_verification_status`)
 
@@ -117,6 +123,16 @@ Salida (`RegistrationResponse`): `{ ok: true, outcome: "CREATED" | "EXISTING", c
 
 ### `POST /api/analytics`
 Entrada: `{ name }` con `name ∈ ANALYTICS_EVENTS`. Responde `204`. Solo se persiste el nombre del evento.
+
+### Portal del cliente (`/mi-caso`, `noindex`)
+El correo de despacho trae un enlace personal `/mi-caso#<token>` (el token va en el fragmento: no llega a los registros del servidor). La página pide el RUT y llama a `/api/portal/*` con `{ token, rut }` en cada solicitud; el servidor compara el sha256 del token en tiempo constante, revisa el vencimiento (90 días) y el RUT del caso, con límite de intentos. Respuestas JSON sin caché; ante cualquier fallo, 401 genérico.
+- `POST /api/portal/acceso` → vista pública del caso (`PublicPortalView`: despacho, devolución, topes, rendición; cuenta bancaria enmascarada, sin correo ni teléfono).
+- `POST /api/portal/devolucion` (multipart) → registra la devolución del cuadro dañado; si trae monto crea un ítem de flete.
+- `POST /api/portal/gastos`, `/gastos/eliminar`, `/gastos/enviar` → agrega o quita ítems (solo en borrador) y envía la rendición con los datos de transferencia.
+- Comprobantes: PDF o imagen validados por contenido (magic bytes), guardados con clave privada; el panel los sirve en `GET /api/admin/comprobantes/{gasto|despacho}/{id}` (autenticado, auditado).
+
+### Exportaciones del panel
+`casos.csv` / `casos.xlsx` (con columnas de despacho y devolución al final), `resumen.csv`, `consultas.csv`, `rendiciones.csv` (una fila por ítem de gasto, sin número de cuenta) y `polygon.xlsx` (Informe para Polygon: Resumen, Casos, Gastos, Despachos; sin datos bancarios ni RUT). `src/lib/recall/polygon-report.ts` arma el informe y la lista de comprobantes del paquete que descarga `npm run reporte:comprobantes -- --out <carpeta>` con los mismos nombres de archivo.
 
 ## 7. Duplicados
 

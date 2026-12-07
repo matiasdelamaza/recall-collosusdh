@@ -1,4 +1,5 @@
 import { CASE_STATUSES, type RecallCase } from "@/db/schema";
+import { setFrameProtectorAction } from "@/lib/admin/expense-actions";
 import { addNote, assignCase, setReplacementFrame, updateCaseStatus } from "@/lib/admin/actions";
 import { ADMIN } from "@/lib/copy/es-admin";
 import { labelStatus } from "./format";
@@ -39,6 +40,21 @@ export function CaseActions({ c }: { c: RecallCase }) {
               </span>
             </label>
           ) : null}
+        </form>
+      </Card>
+
+      <Card title={ADMIN.expenses.title}>
+        <form action={setFrameProtectorAction} className="grid gap-2">
+          <input type="hidden" name="caseId" value={c.caseId} />
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="enabled" defaultChecked={c.frameProtectorEnabled} className="mt-0.5 size-4 accent-ink" />
+            <span>{ADMIN.shipping.frameProtector.label}</span>
+          </label>
+          <div>
+            <button type="submit" className={buttonPrimary}>
+              {ADMIN.shipping.frameProtector.save}
+            </button>
+          </div>
         </form>
       </Card>
 

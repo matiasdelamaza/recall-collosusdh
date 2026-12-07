@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireAdminApi } from "@/lib/admin/session";
-import { CASE_EXPORT_HEADERS, caseExportValues } from "@/lib/recall/case-export";
+import { CASE_EXPORT_HEADERS, caseExportRows } from "@/lib/recall/case-export";
 import { listAllCasesForExport, parseCaseFilters } from "@/lib/recall/cases";
 import { logAudit } from "@/lib/server/audit";
 
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
   const rows = await listAllCasesForExport(filters);
 
   const lines: string[] = [CASE_EXPORT_HEADERS.map(cell).join(SEP)];
-  for (const r of rows) lines.push(caseExportValues(r).map(cell).join(SEP));
+  for (const values of await caseExportRows(rows)) lines.push(values.map(cell).join(SEP));
 
   await logAudit({ type: "EXPORT_CSV", actor: auth.identity.actor, payload: { export: "casos", rows: rows.length, filters } });
 

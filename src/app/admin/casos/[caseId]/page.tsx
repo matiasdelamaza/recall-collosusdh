@@ -2,9 +2,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CallForm } from "@/components/admin/CallForm";
 import { CaseActions } from "@/components/admin/CaseActions";
+import { ExpenseReviewPanel } from "@/components/admin/ExpenseReviewPanel";
+import { ShipmentForm } from "@/components/admin/ShipmentForm";
+import { ConfirmSubmit } from "@/components/admin/ConfirmSubmit";
 import { EmailComposer } from "@/components/admin/EmailComposer";
 import { MessageTimeline, SignalBadge, SignalReasons } from "@/components/admin/mail";
 import {
+  fmtDate,
   fmtDateTime,
   fmtRut,
   labelAuditType,
@@ -16,10 +20,16 @@ import {
   labelYesNo,
   summarizeAuditPayload,
 } from "@/components/admin/format";
-import { AlertBox, Card, FieldRow, Flash, PageHeader, PriorityBadge, StatusBadge, VerificationBadge, buttonSecondary } from "@/components/admin/ui";
+import { AlertBox, Card, FieldRow, Flash, PageHeader, PriorityBadge, StatusBadge, VerificationBadge, buttonPrimary, buttonSecondary } from "@/components/admin/ui";
 import { requireAdmin } from "@/lib/admin/session";
+import { SHIPPING_CARRIER_LABELS } from "@/lib/copy/es";
 import { ADMIN } from "@/lib/copy/es-admin";
-import { getCaseByCaseId } from "@/lib/recall/cases";
+import type { ShippingCarrier } from "@/db/schema";
+import { markReturnReceivedAction } from "@/lib/admin/expense-actions";
+import { formatClp } from "@/lib/format-clp";
+import { getCaseByCaseId, getCaseExpenseDetail } from "@/lib/recall/cases";
+import { getExpenseLimits } from "@/lib/recall/expenses";
+import { getShipmentsByCaseIds } from "@/lib/recall/shipments";
 import { EMPTY_MAIL_STATS, caseSignal, getCaseMessages, getMailStats } from "@/lib/recall/mailbox";
 
 export const dynamic = "force-dynamic";
@@ -38,7 +48,30 @@ const MESSAGES: Record<string, { kind: "ok" | "error"; text: string }> = {
   replacementSaved: { kind: "ok", text: D.messages.replacementSaved },
   invalid: { kind: "error", text: D.messages.invalid },
   called: { kind: "ok", text: ADMIN.mesa.called },
+  shipmentSaved: { kind: "ok", text: ADMIN.expenses.messages.shipmentSaved },
+  shipmentSavedNotified: { kind: "ok", text: ADMIN.expenses.messages.shipmentSavedNotified },
+  portalLinkSent: { kind: "ok", text: ADMIN.expenses.messages.portalLinkSent },
+  protectorUpdated: { kind: "ok", text: ADMIN.expenses.messages.protectorUpdated },
+  returnReceived: { kind: "ok", text: ADMIN.expenses.messages.returnReceived },
+  expenseItemReviewed: { kind: "ok", text: ADMIN.expenses.messages.expenseItemReviewed },
+  expenseFinalized: { kind: "ok", text: ADMIN.expenses.messages.expenseFinalized },
+  expenseFinalizedNotNotified: { kind: "error", text: ADMIN.expenses.messages.expenseFinalizedNotNotified },
+  expenseReturnedNotNotified: { kind: "error", text: ADMIN.expenses.messages.expenseReturnedNotNotified },
+  expensePaidNotNotified: { kind: "error", text: ADMIN.expenses.messages.expensePaidNotNotified },
+  returnReceivedNotNotified: { kind: "error", text: ADMIN.expenses.messages.returnReceivedNotNotified },
+  shipmentSavedNotifyFailed: { kind: "error", text: ADMIN.expenses.messages.shipmentSavedNotifyFailed },
+  expenseReturned: { kind: "ok", text: ADMIN.expenses.messages.expenseReturned },
+  expensePaid: { kind: "ok", text: ADMIN.expenses.messages.expensePaid },
+  expenseLimitsSaved: { kind: "ok", text: ADMIN.expenses.messages.expenseLimitsSaved },
+  portalLinkFailed: { kind: "error", text: ADMIN.expenses.messages.portalLinkFailed },
+  expenseReceiptNotVerified: { kind: "error", text: ADMIN.expenses.messages.expenseReceiptNotVerified },
+  expenseInvalid: { kind: "error", text: ADMIN.expenses.messages.expenseInvalid },
+  expenseOverLimit: { kind: "error", text: ADMIN.expenses.messages.expenseOverLimit },
 };
+
+function carrierName(carrier: ShippingCarrier, other: string | null): string {
+  return carrier === "OTHER" && other ? other : SHIPPING_CARRIER_LABELS[carrier];
+}
 
 export default async function AdminCaseDetailPage({ params, searchParams }: { params: Promise<{ caseId: string }>; searchParams: Promise<Search> }) {
   await requireAdmin();
@@ -49,7 +82,15 @@ export default async function AdminCaseDetailPage({ params, searchParams }: { pa
   const { case: c, files, notes, audit } = detail;
   const msgKey = Array.isArray(sp.msg) ? sp.msg[0] : sp.msg;
   const msg = msgKey ? MESSAGES[msgKey] : undefined;
-  const [messages, stats] = await Promise.all([getCaseMessages(c.id), getMailStats([c.id])]);
+  const [messages, stats, shipments, expenseDetail, limits] = await Promise.all([
+    getCaseMessages(c.id),
+    getMailStats([c.id]),
+    getShipmentsByCaseIds([c.id]),
+    getCaseExpenseDetail(c.id),
+    getExpenseLimits(),
+  ]);
+  const outbound = shipments.get(c.id)?.outbound ?? null;
+  const returned = shipments.get(c.id)?.return ?? null;
   const signal = caseSignal(c, stats.get(c.id) ?? EMPTY_MAIL_STATS);
   const lastIn = [...messages].reverse().find((m) => m.direction === "IN");
 
@@ -153,6 +194,70 @@ export default async function AdminCaseDetailPage({ params, searchParams }: { pa
               </ul>
             )}
           </Card>
+
+          <Card title={ADMIN.shipping.title}>
+            {outbound ? (
+              <dl className="mb-4">
+                <FieldRow label={ADMIN.shipping.summary.carrier}>{carrierName(outbound.carrier, outbound.carrierOther)}</FieldRow>
+                <FieldRow label={ADMIN.shipping.summary.tracking} mono>
+                  {outbound.trackingNumber}
+                </FieldRow>
+                <FieldRow label={ADMIN.shipping.summary.shippedAt}>{fmtDate(outbound.shippedAt)}</FieldRow>
+                <FieldRow label={ADMIN.shipping.summary.cost}>{outbound.costClp === null ? "—" : formatClp(outbound.costClp)}</FieldRow>
+                <FieldRow label={ADMIN.shipping.summary.receipt}>
+                  {outbound.receiptStorageKey ? (
+                    <a href={`/api/admin/comprobantes/despacho/${outbound.id}`} target="_blank" rel="noopener noreferrer" className="font-semibold underline underline-offset-2">
+                      {ADMIN.shipping.summary.openReceipt}
+                    </a>
+                  ) : (
+                    ADMIN.shipping.summary.noReceipt
+                  )}
+                </FieldRow>
+              </dl>
+            ) : (
+              <p className="mb-4 text-sm text-ink-500">{ADMIN.shipping.none}</p>
+            )}
+            <ShipmentForm caseId={c.caseId} outbound={outbound} />
+          </Card>
+
+          <Card title={ADMIN.returns.title}>
+            {returned ? (
+              <>
+                <dl className="mb-3">
+                  <FieldRow label={ADMIN.returns.fields.carrier}>{carrierName(returned.carrier, returned.carrierOther)}</FieldRow>
+                  <FieldRow label={ADMIN.returns.fields.tracking} mono>
+                    {returned.trackingNumber}
+                  </FieldRow>
+                  <FieldRow label={ADMIN.returns.fields.shippedAt}>{fmtDate(returned.shippedAt)}</FieldRow>
+                  <FieldRow label={ADMIN.returns.fields.cost}>{returned.costClp === null ? "—" : formatClp(returned.costClp)}</FieldRow>
+                  <FieldRow label={ADMIN.returns.fields.receipt}>
+                    {returned.receiptStorageKey ? (
+                      <a href={`/api/admin/comprobantes/despacho/${returned.id}`} target="_blank" rel="noopener noreferrer" className="font-semibold underline underline-offset-2">
+                        {ADMIN.returns.openReceipt}
+                      </a>
+                    ) : (
+                      ADMIN.returns.noReceipt
+                    )}
+                  </FieldRow>
+                  <FieldRow label={ADMIN.returns.fields.status}>
+                    {returned.receivedAt ? `${ADMIN.returns.status.received} · ${fmtDateTime(returned.receivedAt)}` : ADMIN.returns.status.inTransit}
+                  </FieldRow>
+                </dl>
+                {!returned.receivedAt ? (
+                  <form action={markReturnReceivedAction}>
+                    <input type="hidden" name="caseId" value={c.caseId} />
+                    <ConfirmSubmit message={ADMIN.returns.markReceivedConfirm} className={buttonPrimary}>
+                      {ADMIN.returns.markReceived}
+                    </ConfirmSubmit>
+                  </form>
+                ) : null}
+              </>
+            ) : (
+              <p className="text-sm text-ink-500">{ADMIN.returns.none}</p>
+            )}
+          </Card>
+
+          <ExpenseReviewPanel caseId={c.caseId} claim={expenseDetail?.claim ?? null} items={expenseDetail?.items ?? []} limits={limits} />
 
           <Card title={ADMIN.inbox.caseCardTitle}>
             {signal.reasons.length > 0 ? (

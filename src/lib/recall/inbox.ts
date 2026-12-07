@@ -7,6 +7,7 @@ import "server-only";
 import { desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { emailMessages, recallCases, type RecallCase } from "@/db/schema";
+import { redactPortalLinks } from "@/lib/ai/redact";
 import { CASE_ID_PREFIX } from "@/lib/case-id";
 import type { InboundEmail } from "@/lib/email/inbound";
 import { logAudit } from "@/lib/server/audit";
@@ -81,13 +82,15 @@ export async function ingestInbound(e: InboundEmail): Promise<IngestResult> {
   if (existing) return { id: existing.id, duplicate: true, priority: null, caseId: null };
 
   const from = parseAddress(e.from);
-  const body = (e.text?.trim() || (e.html ? htmlToText(e.html) : "")).slice(0, 50_000);
+  // Un cliente que responde citando nuestro correo trae su enlace personal: el token no se guarda.
+  const subject = redactPortalLinks(e.subject);
+  const body = redactPortalLinks((e.text?.trim() || (e.html ? htmlToText(e.html) : "")).slice(0, 50_000));
   const own = stripQuotedReply(body);
-  const c = await findCase(from.email, e.subject, own);
+  const c = await findCase(from.email, subject, own);
   const auto = isAutoReply(e);
   const triage = auto
     ? { priority: "LOW" as const, reason: "Respuesta automática", source: "RULES" as const }
-    : await triageMessage({ subject: e.subject, body: own, caseContext: c ? { accidentReported: c.accidentReported, damageReported: c.damageReported, caseStatus: c.caseStatus } : null, redact: { names: [c?.customerName, from.name], caseId: c?.caseId, serial: c?.serialNumber } });
+    : await triageMessage({ subject, body: own, caseContext: c ? { accidentReported: c.accidentReported, damageReported: c.damageReported, caseStatus: c.caseStatus } : null, redact: { names: [c?.customerName, from.name], caseId: c?.caseId, serial: c?.serialNumber } });
 
   const [row] = await db
     .insert(emailMessages)
@@ -98,7 +101,7 @@ export async function ingestInbound(e: InboundEmail): Promise<IngestResult> {
       fromEmail: from.email,
       fromName: from.name,
       toEmails: e.to.join(", ").toLowerCase(),
-      subject: e.subject.slice(0, 500) || "(sin asunto)",
+      subject: subject.slice(0, 500) || "(sin asunto)",
       bodyText: body || "(sin texto)",
       providerId: e.providerId,
       status: "RECEIVED",
@@ -115,7 +118,7 @@ export async function ingestInbound(e: InboundEmail): Promise<IngestResult> {
     .returning();
   if (!row) return { id: null, duplicate: true, priority: null, caseId: null };
 
-  await logAudit({ type: "EMAIL_RECEIVED", caseId: c?.id ?? null, payload: { from: from.email, subject: e.subject.slice(0, 200), priority: triage.priority, reason: triage.reason, source: triage.source } });
+  await logAudit({ type: "EMAIL_RECEIVED", caseId: c?.id ?? null, payload: { from: from.email, subject: subject.slice(0, 200), priority: triage.priority, reason: triage.reason, source: triage.source } });
 
   if (triage.priority === "HIGH") {
     await sendUrgentMessageAlert({
@@ -123,7 +126,7 @@ export async function ingestInbound(e: InboundEmail): Promise<IngestResult> {
       customerName: c?.customerName ?? from.name,
       phone: c?.phone ?? null,
       fromEmail: from.email,
-      subject: e.subject,
+      subject,
       reason: triage.reason,
       excerpt: own.slice(0, 600),
       messageId: row.id,

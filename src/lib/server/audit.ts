@@ -31,7 +31,24 @@ export type AuditType =
   | "MESSAGE_HANDLED"
   | "AI_KNOWLEDGE_CHANGED"
   | "AI_DRAFT_GENERATED"
-  | "EMAIL_LOG_REBUILT";
+  | "EMAIL_LOG_REBUILT"
+  // Despacho, devolución y rendición de gastos (portal del caso)
+  | "PORTAL_LINK_SENT"
+  | "PORTAL_ACCESS_FAILED"
+  | "SHIPMENT_SET"
+  | "RETURN_REGISTERED"
+  | "RETURN_RECEIVED"
+  | "FRAME_PROTECTOR_SET"
+  | "EXPENSE_ITEM_ADDED"
+  | "EXPENSE_ITEM_REMOVED"
+  | "EXPENSE_SUBMITTED"
+  | "EXPENSE_ITEM_REVIEWED"
+  | "EXPENSE_REVIEW_FINALIZED"
+  | "EXPENSE_RETURNED"
+  | "EXPENSE_PAID"
+  | "EXPENSE_LIMITS_CHANGED"
+  | "RECEIPT_VIEWED"
+  | "POLYGON_REPORT_EXPORTED";
 
 export interface AuditInput {
   type: AuditType;

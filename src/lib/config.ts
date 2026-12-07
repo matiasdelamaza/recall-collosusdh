@@ -3,7 +3,7 @@
  * Los valores NEXT_PUBLIC_* se leen directamente con process.env en el cliente.
  */
 import { z } from "zod";
-import { UPLOAD_MAX_TOTAL_BYTES } from "./limits";
+import { RECEIPT_MAX_BYTES, UPLOAD_MAX_TOTAL_BYTES } from "./limits";
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -116,6 +116,14 @@ export const UPLOAD_LIMITS = {
   allowedExtensions: [".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"] as const,
 } as const;
 
+/** Límites de los comprobantes del portal del caso (boletas, facturas y comprobantes de envío): imagen o PDF. */
+export const RECEIPT_UPLOAD_LIMITS = {
+  // Un comprobante por solicitud; bajo el tope de 4,5 MB de Vercel (ver src/lib/limits.ts).
+  maxFileBytes: RECEIPT_MAX_BYTES,
+  allowedMimeTypes: ["application/pdf", "image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"] as const,
+  allowedExtensions: [".pdf", ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"] as const,
+} as const;
+
 /** Límites de tasa (por IP hasheada). */
 export const RATE_LIMITS = {
   serialLookup: { windowMs: 10 * 60 * 1000, max: 12 },
@@ -130,7 +138,19 @@ export const RATE_LIMITS = {
   healthEmail: { windowMs: 60 * 60 * 1000, max: 3 },
   /** Consultas del agente de MABA (/api/maba/serie): límite global por clave, no por IP. */
   mabaLookup: { windowMs: 10 * 60 * 1000, max: 300 },
+  /**
+   * Accesos fallidos al portal del caso desde una misma IP (enlace o RUT incorrecto). Se consume solo en fallo.
+   * Tope alto: varias personas pueden compartir IP (CGNAT móvil); el freno fino es por enlace (portalTokenFailures).
+   */
+  portalAccess: { windowMs: 15 * 60 * 1000, max: 50 },
+  /** Accesos fallidos con un mismo enlace (RUT incorrecto), desde cualquier IP. Al agotarse, ese enlace queda bloqueado en la ventana. */
+  portalTokenFailures: { windowMs: 15 * 60 * 1000, max: 5 },
+  /** Comprobantes subidos al portal del caso (devolución y gastos). Se consume solo con formulario válido. */
+  portalUpload: { windowMs: 60 * 60 * 1000, max: 40 },
 } as const;
+
+/** Vigencia del enlace personal del cliente al portal de su caso (reenviarlo lo regenera). */
+export const PORTAL_LINK_TTL_DAYS = 90;
 
 /** Máximo de casos activos por serie antes de rechazar nuevos registros (control de duplicados). */
 export const MAX_ACTIVE_CASES_PER_SERIAL = 3;
