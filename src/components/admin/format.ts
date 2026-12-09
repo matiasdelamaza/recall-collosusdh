@@ -6,6 +6,9 @@ import type { CaseStatus, Priority, RequestType, SerialVerificationStatus, TriSt
 const dateTimeFmt = new Intl.DateTimeFormat("es-CL", { dateStyle: "short", timeStyle: "short", timeZone: "America/Santiago" });
 const dateFmt = new Intl.DateTimeFormat("es-CL", { dateStyle: "medium", timeZone: "America/Santiago" });
 const numberFmt = new Intl.NumberFormat("es-CL");
+// Fechas sin hora (columnas `date` de Postgres, "YYYY-MM-DD"): se parsean a mediodía UTC para que
+// la zona America/Santiago no las muestre un día antes.
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function fmtDateTime(d: Date | string | null | undefined): string {
   if (!d) return "—";
@@ -16,7 +19,7 @@ export function fmtDateTime(d: Date | string | null | undefined): string {
 
 export function fmtDate(d: Date | string | null | undefined): string {
   if (!d) return "—";
-  const date = typeof d === "string" ? new Date(d) : d;
+  const date = typeof d === "string" ? new Date(DATE_ONLY_RE.test(d) ? `${d}T12:00:00Z` : d) : d;
   if (Number.isNaN(date.getTime())) return "—";
   return dateFmt.format(date);
 }
